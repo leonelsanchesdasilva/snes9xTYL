@@ -343,7 +343,8 @@ Identified from open issues at [snes9xgit/snes9x](https://github.com/snes9xgit/s
 ### Technical Notes & Rendering Investigation (YoyoFR)
 - [ ] Log fixed-colour changes and redraw only main/BG; check if same is possible for clipping windows (`logger les chgts de fixed col et refaire la main le bg! => possible pour clipping win ?`).
 - [x] PPU `$2132` (`COLDATA`) fixed-colour write optimization in `src/ppu.cpp` (`if (Byte != Memory.FillRAM[0x2132])` skips redundant `FLUSH_REDRAW()`).
-- [ ] Shared port notes (`gp32`, `ljp`, etc.): extend SNES SRAM area (`sram & srtc`), `MAX_DIR 1 => 10`, `MAX_EXT => 10`, dynamic `malloc(24000 * sizeof(int))` for `echo` and audio buffers, ASM sound decode `method2 => method2loop` jump fix.
+- [x] Extend SNES SRAM area (`SRAM_SIZE = 0x80000` in `src/memmap.h` and S-RTC in `src/srtc.cpp` already implemented).
+- [x] **OBSOLETE (gp32/ljp)**: Shared port notes (`MAX_DIR 1 => 10`, `MAX_EXT => 10`, dynamic `malloc(24000 * sizeof(int))` for `echo` and audio buffers, ASM sound decode `method2 => method2loop` jump fix) from legacy non-PSP ports.
 - [ ] Track which BGs/OBJs are actually affected by `S9xUpdateScreen` calls and skip unchanged BGs (identical scroll, no add/sub property change); log `screenupdate` triggers and defer work.
 - [ ] Investigate subscreen copy into mainscreen when colour window is mainscreen-only or differs between subscreen and mainscreen.
 - [ ] Investigate cause of flickering on certain sprites; verify colour window logic in mainscreen; add scrolling at startup with the warning message.
