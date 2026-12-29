@@ -1,13 +1,14 @@
-                   How to Port Snes9x to a New Platform
-                   ====================================
+# How to Port Snes9x to a New Platform
+
 
 Version: 1.01
 Date: 23-December-1998
 
 (c) Copyright 1998 Gary Henderson (gary@daniver.demon.co.uk)
 
-Introduction
-============
+
+## Introduction
+
 
 This is brief description of the steps involved in porting Snes9x, the Super
 Nintendo Entertainment System emulator, to new hardware which is at least
@@ -16,8 +17,9 @@ what functions exist that you can make use of. It also gives some insights as
 to how Snes9x actually works, although that will be subject of another
 document yet to be written.
 
-Host System Requirements
-========================
+
+## Host System Requirements
+
 
 A C++ compiler, so you can compile the emulator! Snes9x really isn't written
 in C++, it just uses the C++ compiler as a 'better C' compiler to get inline
@@ -110,8 +112,9 @@ its homepage at http://www.cdrom.com/pub/infozip/zlib/, compile Snes9x with
 ZLIB defined and link with zlib. zlib is also used to load any compressed
 ROM images Snes9x my encounter, compressed with gzip or compress.
 
-Porting
-=======
+
+## Porting
+
 
 In theory you will only need to edit port.h, then in a separate file write
 all the initialisation code and interface routines that Snes9x expects the
@@ -119,8 +122,9 @@ you to implement. You, no doubt, will discover otherwise....
 
 There are several compile-time only options available:
 
-DEBUGGER
---------
+
+### DEBUGGER
+
 
 Enables extra code to assist me in debugging SNES ROMs. The debugger has only
 ever been a quick-hack by me and user-interface to debugger facilities is
@@ -131,8 +135,9 @@ could use it to help get your port working. You probably still want to ship
 the finished version with the debugger disabled, it will only confuse
 non-technical users.
 
-VAR_CYCLES
-----------
+
+### VAR_CYCLES
+
 
 I recommend you define this. The main CPU in the SNES actually varies in
 speed depending on what area of memory its accessing and the ROM access
@@ -141,8 +146,9 @@ using a good approximation, rather than fixed cycle length as ZSNES does. The
 resultant code is slightly slower. Leaving it undefined results in many more
 emulation timing errors appearing while playing games.
 
-CPU_SHUTDOWN and SPC700_SHUTDOWN
---------------------------------
+
+### CPU_SHUTDOWN and SPC700_SHUTDOWN
+
 
 Again I recommend defining both of these. They are both speed up hacks.
 When defined, Snes9x starts watching for when either the main or sound CPUs
@@ -162,8 +168,9 @@ be enabled with defines, well, in the past they sometimes introduced
 problems with some ROMs, so I kept them as options. I think I've fixed all
 the problems now, but you never know...
 
-SPC700_C
---------
+
+### SPC700_C
+
 
 Define this if you are using the C/C++ version of the SPC700 CPU core. It
 enables a ROM compatibility feature that executes SPC700 instructions during
@@ -171,15 +178,17 @@ SNES DMA, it allows several games to start that would otherwise lock up and
 fixes music pauses when ROMs do lots of DMA, usually when switching between
 game screens.
 
-ZLIB
-----
+
+### ZLIB
+
 
 Define this if you have the zlib library available and you want it to
 compress freeze-game files to save disk space. The library is also used to
 support compressed ROM images.
 
-NO_INLINE_SET_GET
------------------
+
+### NO_INLINE_SET_GET
+
 
 Define this to stop several of the memory access routines from being
 defined in-line. Whether the C++ compiler actually in-lines when this symbol
@@ -188,8 +197,9 @@ the C++ CPU emulations on some architectures at the cost of increased code
 size. Try fiddling with this option once you've got port working to see if
 it helps the speed of your port.
 
-EXECUTE_SUPERFX_PER_LINE and ZSNES_FX
--------------------------------------
+
+### EXECUTE_SUPERFX_PER_LINE and ZSNES_FX
+
 
 Define these if you're going to be using the ZSNES Super FX i386 assembler
 code, otherwise leave them both undefined. In theory,
@@ -197,15 +207,17 @@ EXECUTE_SUPERFX_PER_LINE can also be defined when using the C++ Super FX
 emulation code, but the code is still buggy and enabling the option
 introduces more problems than it fixes. Any takers for fixing the C++ code?
 
-JOYSTICK_SUPPORT, SIDEWINDER_SUPPORT and GRIP_SUPPORT
------------------------------------------------------
+
+### JOYSTICK_SUPPORT, SIDEWINDER_SUPPORT and GRIP_SUPPORT
+
 
 These options enable support for various input devices in the UNIX and MS-DOS
 port code. They're only of interest if you're able to use the existing UNIX
 or MS-DOS port specific code.
 
-port.h
-======
+
+## port.h
+
 
 If the byte ordering of the target system is least significant byte first,
 make sure LSB_FIRST is defined in this header, otherwise, make sure its not
@@ -240,8 +252,9 @@ variable is set. On the MS-DOS and Mac ports, the sound hardware is not
 polled at all, instead it is driven by interrupts or callbacks and the
 CHECK_SOUND macro is defined to be empty.
 
-Initialisation Code
--------------------
+
+### Initialisation Code
+
 
 This is what the Linux, UNIX and MS-DOS ports do, I suspect your code
 might be similar:
@@ -336,7 +349,7 @@ might be similar:
 - A main loop is entered which is just a loop constantly calling
   S9xMainLoop() then polling the operating system for any pending events
   such as key presses and releases, joystick updates, mouse position
-  updates, GUI user interaction, etc. 
+  updates, GUI user interaction, etc.
 
   Pause functionality can be implemented by skipping the call to S9xMainLoop
   and muting the sound output by calling S9xSetSoundMute (TRUE).
@@ -362,26 +375,33 @@ might be similar:
   desperately needs rewriting to support a GUI interface, more descriptive
   commands and better error handling; maybe one day...
 
-Existing Interface Routines
----------------------------
+
+### Existing Interface Routines
+
 
 These are routines already written that you will either need to call or
 might find useful.
 
--> bool8 Memory.Init ()
+
+#### `bool8 Memory.Init ()`
+
 
 Allocates and initialises several major lumps of memory, for example
 the SNES ROM and RAM arrays, tile cache arrays, etc. Returns FALSE if
 memory allocation fails.
 
--> void Memory.Deinit ()
+
+#### `void Memory.Deinit ()`
+
 
 Undoes the memory allocations made by Memory.Init.
 
--> bool8 S9xGraphicsInit ()
+
+#### `bool8 S9xGraphicsInit ()`
+
 
 Allocated and initialises several lookup tables used to speed up SNES
-graphics rendering. Call after you have initialised the GFX.Screen, 
+graphics rendering. Call after you have initialised the GFX.Screen,
 GFX.SubScreen and GFX.Pitch values. If Settings.Transparency is false it
 does not allocate tables used to speed up transparency effects. If you
 want to provide the user with option to turn the effects on and off during
@@ -390,31 +410,43 @@ called, it can later be set to FALSE.
 
 Returns FALSE if memory allocation fails.
 
--> void S9xGraphicsDeinit ()
+
+#### `void S9xGraphicsDeinit ()`
+
 
 Undoes the memory allocations made by S9xGraphicsInit.
 
--> bool8 S9xInitAPU ()
+
+#### `bool8 S9xInitAPU ()`
+
 
 Allocates and initialises several arrays used by the sound CPU and sound
 generation code.
 
--> void S9xDeinitAPU ()
+
+#### `void S9xDeinitAPU ()`
+
 
 Undoes the allocations made by S9xInitAPU.
 
--> bool8 S9xInitSound (int mode, bool8 stereo, int buffer_size)
+
+#### `bool8 S9xInitSound (int mode, bool8 stereo, int buffer_size)`
+
 
 Does more sound code initialisation and opens the host system's sound hardware
 by calling the S9xOpenSoundDevice function provided by you.
 
--> void S9xReset ()
+
+#### `void S9xReset ()`
+
 
 Resets the SNES emulated hardware back to the state it was in at 'switch-on'
 except the S-RAM area is presevered. The effect is it resets the current game
 back to the start. This function is automatically called by Memory.LoROM.
 
--> bool8 Memory.LoadROM (const char *filename)
+
+#### `bool8 Memory.LoadROM (const char *filename)`
+
 
 Attempts to load the specified ROM image filename into the emulated ROM area.
 There are many different SNES ROM image formats and the code attempts to
@@ -430,21 +462,27 @@ There are several other ROM image options in the Settings structure;
 allow the user to set them before calling LoadROM, or make sure they all
 reset to default values before each call to LoadROM.
 
--> bool8 Memory.LoadSRAM (const char *filename)
+
+#### `bool8 Memory.LoadSRAM (const char *filename)`
+
 
 Call this routine to load the associated S-RAM save file (if any). The
 filename should be based on the ROM image name to allow easy linkage.
 The current ports change the directory and the filename extension of the ROM
 filename to derive the S-RAM filename.
 
--> bool8 Memory.SaveSRAM (const char *filename)
+
+#### `bool8 Memory.SaveSRAM (const char *filename)`
+
 
 Call this routine to save the emulated S-RAM area into a file so it can
 be restored again the next time the user wants to play the game. Remember
 to call this when just before the emulator exits or when the user has been
 playing a game and is about to load another one.
 
--> void S9xMainLoop()
+
+#### `void S9xMainLoop()`
+
 
 The emulator main loop. Call this from your own main loop that calls this
 function (if a ROM image is loaded and the game is not paused), processes
@@ -457,7 +495,9 @@ can return more often if the DEBUGGER compile-time flag is defined and the
 CPU has hit a break point, or the DEBUG_MODE_FLAG bit is set in CPU.Flags
 or instruction single-stepping is enabled.
 
--> void S9xMixSamples (uint8 *buffer, int sample_count)
+
+#### `void S9xMixSamples (uint8 *buffer, int sample_count)`
+
 
 Call this routine from your host sound hardware handling code to fill the
 specified buffer with ready mixed SNES sound data. If 16-bit sound mode is
@@ -470,15 +510,19 @@ There is a limit on how much data S9xMixSamples can deal with in one go and
 hence a limit on the sample_count value; the limit is the value of the
 MAX_BUFFER_SIZE symbol, normally 4096 bytes.
 
--> bool8 S9xSetSoundMute (bool8 mute)
+
+#### `bool8 S9xSetSoundMute (bool8 mute)`
+
 
 Call with a TRUE parmeter to prevent S9xMixSamples from processing SNES
 sample data and instead just filling the return buffer with silent sound
 data. Useful if your sound system is interrupt or callback driven and the
-game has been paused either directly or indirectly because the user 
+game has been paused either directly or indirectly because the user
 interacting with the emulator's user interface in some way.
 
--> bool8 S9xFreezeGame (const char *filename)
+
+#### `bool8 S9xFreezeGame (const char *filename)`
+
 
 Call this routine to record the current SNES hardware state into a file,
 the file can be loaded back using S9xUnfreezeGame at a later date effectively
@@ -486,7 +530,9 @@ restoring the current game to exact same spot. Call this routine while
 you're processing any pending system events when S9xMainLoop has returned
 control to you in your main loop.
 
--> bool8 S9xUnfreezeGame (const char *filename)
+
+#### `bool8 S9xUnfreezeGame (const char *filename)`
+
 
 Restore the SNES hardware back to the exactly the state it was in when
 S9xFreezeGame was used to generate the file specified. You have to arrange
@@ -497,7 +543,9 @@ function key, with the names romfilename.000 for F1, romfilename.001 for F2,
 etc. Games are frozen in the first place when the user presses Shift-function
 key. You could choose some other scheme.
 
--> void S9xNextController ()
+
+#### `void S9xNextController ()`
+
 
 The real SNES allows several different types of devices to be plugged into
 the game controller ports. The devices Snes9x emulates are a joy-pad,
@@ -522,7 +570,7 @@ structure to enable and display the emulation of the various devices.
 
 const char *S9xGameGenieToRaw (const char *code, uint32 &address, uint8 &byte)
 
-const char *S9xProActionReplayToRaw (const char *code, uint32 &address, 
+const char *S9xProActionReplayToRaw (const char *code, uint32 &address,
                                      uint8 &byte)
 
 const char *S9xGoldFingerToRaw (const char *code, uint32 &address, bool8 &sram,
@@ -539,32 +587,38 @@ void S9xDeleteCheats ()
 
 void S9xDoDebug ()
 
-Interface Routines You Need to Implement
-----------------------------------------
 
-bool8 S9xOpenSnapshotFile (const char *base, bool8 read_only, STREAM *file)
-***************************************************************************
-void S9xCloseSnapshotFile (STREAM file)
-***************************************
+### Interface Routines You Need to Implement
+
+
+
+#### `bool8 S9xOpenSnapshotFile (const char *base, bool8 read_only, STREAM *file)`
+
+
+#### `void S9xCloseSnapshotFile (STREAM file)`
+
 
 Routines to open and close freeze-game files. STREAM is defined as a
 gzFile if ZLIB is defined else its defined as FILE *. The read_only parameter
 is set to TRUE when reading a freeze-game file and FALSE when writing a
 freeze-game file.
 
-void S9xExit ()
-***************
+
+#### `void S9xExit ()`
+
 
 Called when some fatal error situation arises or when the 'q' debugger
 command is used. The Mac port just beeps and drops back to the GUI when
 S9xExit is called, the MS-DOS, Linux and Solaris ports all call exit () to
 terminate the emulator process.
 
-void S9xParseArg (char **argv, int &index, int argc)
-****************************************************
 
-void S9xExtraUsage ()
-*********************
+#### `void S9xParseArg (char **argv, int &index, int argc)`
+
+
+
+#### `void S9xExtraUsage ()`
+
 
 If you're going to be using the simple command line parser, when it
 encounters an unknown option it calls S9xUsage which is supposed to report
@@ -572,10 +626,12 @@ all options the generic parse knows about (I haven't been keeping it up to
 date of late). S9xUsage then, in turn calls S9xExtraUsage which you
 implement to report any port-specific options available.
 
-void S9xGraphicsMode ()
-***********************
-void S9xTextMode ()
-*******************
+
+#### `void S9xGraphicsMode ()`
+
+
+#### `void S9xTextMode ()`
+
 
 The SNES debugger calls these routines to switch from a graphics screen
 mode used to display the SNES game to a debugger screen used to display
@@ -588,15 +644,17 @@ On the X Window System UNIX/Linux port, these routines do nothing where as
 on the MS-DOS port they switch between a graphics screen mode and a text-only
 screen mode.
 
-bool8 S9xInitUpdate ()
-**********************
+
+#### `bool8 S9xInitUpdate ()`
+
 
 Called just before Snes9x starts to render a SNES screen. The Windows port
 uses this call to lock Direct X screen area to allow exclusive access; on
 other existing ports its implemented as an empty function.
 
-bool8 S9xDeinitDisplay (int width, int height, bool8 sixteen_bit)
-*****************************************************************
+
+#### `bool8 S9xDeinitDisplay (int width, int height, bool8 sixteen_bit)`
+
 
 Called once a complete SNES screen has been rendered into the GFX.Screen
 memory buffer, now is your chance to copy the SNES rendered screen to the
@@ -621,8 +679,9 @@ the ROM changes SNES screen modes.
 The sixteen_bit is just a copy of the Settings.SixteenBit setting and if
 TRUE indicates a 16-bit SNES screen image has been rendered, 8-bit otherwise.
 
-void S9xMessage (int type, int number, const char *message)
-***********************************************************
+
+#### `void S9xMessage (int type, int number, const char *message)`
+
 
 I've started work on converting all the old printfs into calls to this
 routine.  When Snes9x wants to display an error, information or warning
@@ -636,11 +695,12 @@ message number or message type.
 Eventually all debug output will also go via this function, trace information
 already does.
 
-bool8 S9xOpenSoundDevice(int mode, bool8 stereo, int buffer_size)
-*****************************************************************
+
+#### `bool8 S9xOpenSoundDevice(int mode, bool8 stereo, int buffer_size)`
+
 
 S9xInitSound calls this function to actually open the host operating system's
-sound device, or initialise the sound card in MS-DOS port. 
+sound device, or initialise the sound card in MS-DOS port.
 
 The mode parameter is the value passed in on the command line with the -r
 command line flag, assuming you're using the Snes9x parser. Its meant to
@@ -669,8 +729,9 @@ where as the Linux and Solaris ports use a buffer size of 512 samples or
 more depending on the playback rate. Stereo and 16-bit sound both double the
 actual size of the buffer in bytes.
 
-uint32 S9xReadJoypad (int which1_0_to_4)
-****************************************
+
+#### `uint32 S9xReadJoypad (int which1_0_to_4)`
+
 
 This function is called to return a bit-wise mask of the state of one of the
 five emulated SNES controllers. Return 0 if you're not supporting controllers
@@ -686,14 +747,15 @@ and use that to build up a mask, the Windows port polls the operating system
 when S9xReadJoypad is called to find out what keys are pressed. All ports
 also implement host joysticks and joy-pads via this interface.
 
-bool8 S9xReadMousePosition (int which1_0_to_1, int &x, int &y, uint32 &buttons)
-*******************************************************************************
+
+#### `bool8 S9xReadMousePosition (int which1_0_to_1, int &x, int &y, uint32 &buttons)`
+
 
 Used by Snes9x to get the current position of the host pointing device,
 usually a mouse, used to emulated the SNES mouse. Snes9x converts the x and
 y values to delta values required by the SNES mouse, so the actual x and y
 values are unimportant, only the change in value since the last call to
-this function is used. 
+this function is used.
 
 Graphical windowing systems normally restrict the movement of the pointer on
 the screen, if you're porting to such an environment you might want to make
@@ -706,11 +768,13 @@ by this function.
 The buttons return value is a bit-wise mask of the two SNES mouse buttons,
 bit 0 for button 1 (left) and bit 1 for button 2 (right).
 
-bool8 S9xReadSuperScopePosition (int &x, int &y, uint32 &buttons)
-*****************************************************************
 
-void S9xSetPalette ()
-*********************
+#### `bool8 S9xReadSuperScopePosition (int &x, int &y, uint32 &buttons)`
+
+
+
+#### `void S9xSetPalette ()`
+
 
 void S9xSyncSpeed ()
 S9xUnixProcessSound
@@ -718,8 +782,10 @@ void _makepath(char *, char const *, char const *, char const *, char const *)
 void _splitpath(char const *, char *, char *, char *, char *)
 
 
-Sound Generation
-----------------
 
-Settings
---------
+### Sound Generation
+
+
+
+### Settings
+
