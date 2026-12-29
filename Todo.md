@@ -257,3 +257,48 @@ Legacy issue tracker converted from `PROBLEMS.TXT`.
 - [ ] Seiken 3 3dfx type screen breakup bug in windows port with 'sal mode enabled.
 - [x] **FIXED**: RexRonanExperimentalSurgeonUSA layering problem in title screens. - wasn't wrapping V-RAM addresses for screen (bg) locations.
 - [ ] PANIC BOMBER WORLD locks up on title screen
+
+---
+
+## Upstream Snes9x Open Issues (Applicable to Core / PSP Fork)
+
+Identified from open issues at [snes9xgit/snes9x](https://github.com/snes9xgit/snes9x/issues) that affect shared core modules now in `src/`:
+
+### PPU & Graphics
+- [ ] **#1102** ([upstream#1102](https://github.com/snes9xgit/snes9x/issues/1102)): PPU: Windows can only start/stop once per line (`src/clip.cpp` / `src/ppu.cpp`).
+- [ ] **#1101** ([upstream#1101](https://github.com/snes9xgit/snes9x/issues/1101)): Mode 7 H/V/X/Y register latch timing needs improvement (Jurassic Park 4th attract sequence).
+- [ ] **#862** ([upstream#862](https://github.com/snes9xgit/snes9x/issues/862)): Visual flickering when Yoshi gets crushed by a falling wall in *SMW2: Yoshi's Island* (stage 1-4).
+- [ ] **#583** ([upstream#583](https://github.com/snes9xgit/snes9x/issues/583)): *Full Throttle - All-American Racing (USA)* — textures tremble and flicker.
+- [ ] **#547** ([upstream#547](https://github.com/snes9xgit/snes9x/issues/547)): *Super Mario World 2 - Yoshi's Island (USA) (Rev 1)* — video glitches.
+- [ ] **#429** ([upstream#429](https://github.com/snes9xgit/snes9x/issues/429)): *Mecarobot Golf* — jumpy/shaky ground (off-by-1-line distortion).
+- [ ] **#199** ([upstream#199](https://github.com/snes9xgit/snes9x/issues/199)): *Circuit USA (Japan)* — menus are black.
+
+### CPU, Timing & Game Compatibility
+- [ ] **#1051** ([upstream#1051](https://github.com/snes9xgit/snes9x/issues/1051)): *Desert Strike* (Campaign 3, Act 3) — ICBM missiles become intangible / game over trigger breaks.
+- [ ] **#707** ([upstream#707](https://github.com/snes9xgit/snes9x/issues/707)): *Battle Pinball* — black screen lock after losing all balls on Water Stage.
+- [ ] **#693** ([upstream#693](https://github.com/snes9xgit/snes9x/issues/693)): *Dragon View (USA)* — crash or artefacts at the end of the desert temple.
+- [ ] **#628** ([upstream#628](https://github.com/snes9xgit/snes9x/issues/628)): *Corn Buster* — map/collision glitches.
+- [ ] **#611** ([upstream#611](https://github.com/snes9xgit/snes9x/issues/611)): *Nichibutsu Arcade Classics* ("Frisky Tom") — attract mode hangs.
+- [ ] **#593** ([upstream#593](https://github.com/snes9xgit/snes9x/issues/593)): Input change always happens at the same Y position.
+- [ ] **#550** ([upstream#550](https://github.com/snes9xgit/snes9x/issues/550)): *Nigel Mansell F-1 Challenge (Japan)* — black screen after logo.
+
+### Enhancement Chips (SuperFX, SA-1)
+- [ ] **#947** ([upstream#947](https://github.com/snes9xgit/snes9x/issues/947)) / **#765** ([upstream#765](https://github.com/snes9xgit/snes9x/issues/765)): SuperFX runs too fast (*Star Fox*, *Stunt Race FX*).
+- [ ] **#730** ([upstream#730](https://github.com/snes9xgit/snes9x/issues/730)): *Star Fox* FastROM does not boot if FastROM (`$30`) is enabled in ROM header.
+- [ ] **#533** ([upstream#533](https://github.com/snes9xgit/snes9x/issues/533)): *Winter Gold (PAL)* — player character glitches on start.
+- [ ] **#359** ([upstream#359](https://github.com/snes9xgit/snes9x/issues/359)): SA-1 bug in *Pebble Beach* and *Masters New* (glitchy direction cursor).
+
+### Audio & MSU-1
+- [ ] **#1059** ([upstream#1059](https://github.com/snes9xgit/snes9x/issues/1059)): `SPC_DSP.cpp` echo overflow / audio clipping (`cm` build `apu/bapu`).
+- [ ] **#155** ([upstream#155](https://github.com/snes9xgit/snes9x/issues/155)): MSU-1 does not work with compressed ROMs/folders (`src/msu1.cpp`).
+- [ ] **#153** ([upstream#153](https://github.com/snes9xgit/snes9x/issues/153)): MSU-1 audio crackling when emulation is interrupted (`src/msu1.cpp`).
+
+### Savestates, Cheats & ROM/Patch Loading
+- [ ] **#1041** ([upstream#1041](https://github.com/snes9xgit/snes9x/issues/1041)): Cheat system does not apply value for address found via cheat search (`src/cheats.cpp`).
+- [ ] **#920** ([upstream#920](https://github.com/snes9xgit/snes9x/issues/920)): Game Genie cheat code regressions on some titles (`src/cheats2.cpp`).
+- [ ] **#714** ([upstream#714](https://github.com/snes9xgit/snes9x/issues/714)): Support 256 KB SRAM (`src/memmap.cpp`).
+- [ ] **#696** ([upstream#696](https://github.com/snes9xgit/snes9x/issues/696)): Music stops playing after loading an earlier savestate (*Prince of Persia*, etc.).
+- [ ] **#640** ([upstream#640](https://github.com/snes9xgit/snes9x/issues/640)): Satellaview (BS-X) games crash/glitch when loading a savestate.
+- [ ] **#455** ([upstream#455](https://github.com/snes9xgit/snes9x/issues/455)): *Dezaemon BSX* — loading savestates resets the game.
+- [ ] **#411** ([upstream#411](https://github.com/snes9xgit/snes9x/issues/411)): Save state continuity problems across save/load/save cycles (`src/snapshot.cpp`).
+- [ ] **#218** ([upstream#218](https://github.com/snes9xgit/snes9x/issues/218)): Option to ignore `.bps` patch checksum (`src/memmap.cpp`).
