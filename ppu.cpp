@@ -43,7 +43,11 @@
 #include "ppu.h"
 #include "cpuexec.h"
 #include "missing.h"
+#ifdef ME_SOUND
 #include "apu.h"
+#else
+#include "apu/apu.h"
+#endif
 #include "dma.h"
 #include "gfx.h"
 #include "display.h"
@@ -958,7 +962,9 @@ void S9xSetPPU (uint8 Byte, uint16 Address)
 #else	
 //	CPU.Flags |= DEBUG_MODE_FLAG;
 	ROM_GLOBAL [Address] = Byte;
-	
+#ifndef ME_SOUND
+	S9xAPUWritePort (Address & 3, Byte);
+#else
 	APU_EXECUTE2 ();
 	//(IAPU.RAM) [(Address & 3) + 0xf4] = Byte;
 #ifdef ME_SOUND
@@ -975,6 +981,7 @@ void S9xSetPPU (uint8 Byte, uint16 Address)
 	(IAPU_APUExecuting) = Settings.APUEnabled;
 	(IAPU.WaitCounter)++;
 #endif
+#endif // ME_SOUND
 #endif // SPCTOOL
 	break;
     case 0x2180:
@@ -1417,6 +1424,9 @@ uint8 S9xGetPPU (uint16 Address)
 #ifdef SPCTOOL
 	    return ((uint8) _SPCOutP [Address & 3]);
 #else
+#ifndef ME_SOUND
+	    return S9xAPUReadPort (Address & 3);
+#else
     //	CPU.Flags |= DEBUG_MODE_FLAG;
 #ifdef SPC700_SHUTDOWN	
 	    (IAPU_APUExecuting) = Settings.APUEnabled;
@@ -1601,6 +1611,7 @@ uint8 S9xGetPPU (uint16 Address)
 	    }
 	    
 	    return (ROM_GLOBAL[Address]);*/
+#endif // ME_SOUND
 #endif // SPCTOOL
 
 	case 0x2180:

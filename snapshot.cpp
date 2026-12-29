@@ -58,8 +58,12 @@
 #include "ppu.h"
 #include "cpuexec.h"
 #include "display.h"
+#ifdef ME_SOUND
 #include "apu.h"
 #include "soundux.h"
+#else
+#include "apu/apu.h"
+#endif
 #include "sa1.h"
 #include "srtc.h"
 #include "sdd1.h"
@@ -288,6 +292,7 @@ static FreezeData SnapDMA [] = {
 #undef O
 };
 
+#ifdef ME_SOUND
 #undef OFFSET
 #define OFFSET(f) Offset(f,struct SAPU *)
 
@@ -365,6 +370,7 @@ static FreezeData SnapSoundData [] = {
     O(0), O(1), O(2), O(3), O(4), O(5), O(6), O(7)
 #undef O
 };
+#endif
 
 #undef OFFSET
 #define OFFSET(f) Offset(f,struct SSA1Registers *)
@@ -539,10 +545,14 @@ void debug_dump(const char* filename);
 bool8 S9xUnfreezeGame (const char *filename)
 {
 	bool8 bRet;
+#ifdef ME_SOUND
 	S9xSuspendSoundProcess();
+#endif
 	bRet = S9xUnfreezeGame_Internal(filename);
 	//debug_dump("LoadSnap");
+#ifdef ME_SOUND
 	S9xResumeSoundProcess();
+#endif
 	return bRet;
 }
 
@@ -600,10 +610,14 @@ static void Freeze_Internal (STREAM stream);
 
 static void Freeze (STREAM stream)
 {
+#ifdef ME_SOUND
 	S9xSuspendSoundProcess();
+#endif
 	//debug_dump("SaveSnap");
 	Freeze_Internal(stream);
+#ifdef ME_SOUND
 	S9xResumeSoundProcess();
+#endif
 }
 
 static void Freeze_Internal (STREAM stream)
@@ -621,11 +635,13 @@ static void Freeze_Internal (STREAM stream)
 
     //S9xSRTCPreSaveState ();
 
+#ifdef ME_SOUND
     for (i = 0; i < 8; i++)
     {
 	SoundData.channels [i].previous16 [0] = (int16) SoundData.channels [i].previous [0];
 	SoundData.channels [i].previous16 [1] = (int16) SoundData.channels [i].previous [1];
     }
+#endif
     sprintf (buffer, "%s:%04d\n", SNAPSHOT_MAGIC, SNAPSHOT_VERSION);
     WRITE_STREAM (buffer, strlen (buffer), stream);
     sprintf (buffer, "NAM:%06d:%s%c", strlen (ROMFilename) + 1,
@@ -643,13 +659,19 @@ static void Freeze_Internal (STREAM stream)
     FreezeBlock (stream, "FIL", ROM_GLOBAL, 0x8000);
     if (Settings.APUEnabled)
     {
-// APU
+#ifdef ME_SOUND
 	FreezeStruct (stream, "APU", &APUPack.APU, SnapAPU, COUNT (SnapAPU));
 	FreezeStruct (stream, "ARE", &APURegistersUncached, SnapAPURegisters,
 		      COUNT (SnapAPURegisters));
 	FreezeBlock (stream, "ARA", (IAPUuncached.RAM), 0x10000);
 	FreezeStruct (stream, "SOU", &SoundData, SnapSoundData,
 		      COUNT (SnapSoundData));
+#else
+	uint8 *spc_buf = new uint8[SPC_SAVE_STATE_BLOCK_SIZE];
+	S9xAPUSaveState (spc_buf);
+	FreezeBlock (stream, "SP7", spc_buf, SPC_SAVE_STATE_BLOCK_SIZE);
+	delete[] spc_buf;
+#endif
     }
     if (Settings.SA1)
     {
@@ -787,6 +809,7 @@ static int Unfreeze (STREAM stream)
 		return (result);
 	}
 
+#ifdef ME_SOUND
   if (UnfreezeStruct (stream, "APU", &APUuncached, SnapAPU, COUNT (SnapAPU)) == SUCCESS) {
 		if ((result = UnfreezeStruct (stream, "ARE", &APURegistersUncached, SnapAPURegisters,COUNT (SnapAPURegisters))) != SUCCESS) {
 		    return (result);
@@ -799,7 +822,6 @@ static int Unfreeze (STREAM stream)
 		}
 	    	    
 		S9xSetSoundMute (FALSE);
-#ifdef ME_SOUND		
 		apu_init_after_load|=2;
 
 		(IAPUuncached.PC) = (IAPUuncached.RAM) + (APURegistersUncached.PC);
@@ -807,13 +829,6 @@ static int Unfreeze (STREAM stream)
 		if (APUCheckDirectPage ()) (IAPUuncached.DirectPage) = (IAPUuncached.RAM) + 0x100;
 		else(IAPUuncached.DirectPage) = (IAPUuncached.RAM);
 		memcpy((void*)Uncache_APU_OutPorts,APUPack.APU.OutPorts, 4); 
-#else		
-		apu_init_after_load|=2;
-		//(IAPUuncached.PC) = (IAPUuncached.RAM) + (APURegistersUncached.PC);
-		//S9xAPUUnpackStatus ();
-		//if (APUCheckDirectPage ()) (IAPUuncached.DirectPage) = (IAPUuncached.RAM) + 0x100;
-		//else(IAPUuncached.DirectPage) = (IAPUuncached.RAM);
-#endif	
 
 		Settings.APUEnabled = TRUE;
 		(IAPU_APUExecuting) = TRUE;
@@ -822,6 +837,20 @@ static int Unfreeze (STREAM stream)
 		(IAPU_APUExecuting) = FALSE;
 		S9xSetSoundMute (TRUE);
  }
+#else
+  {
+		uint8 *spc_buf = new uint8[SPC_SAVE_STATE_BLOCK_SIZE];
+		if (UnfreezeBlock (stream, "SP7", spc_buf, SPC_SAVE_STATE_BLOCK_SIZE) == SUCCESS) {
+			S9xAPULoadState (spc_buf);
+			S9xSetSoundMute (FALSE);
+			Settings.APUEnabled = TRUE;
+		} else {
+			Settings.APUEnabled = FALSE;
+			S9xSetSoundMute (TRUE);
+		}
+		delete[] spc_buf;
+  }
+#endif
 
 	if (Settings.SA1)
 	{
@@ -1147,6 +1176,7 @@ int UnfreezeBlock (STREAM stream, const char *name, uint8 *block, int size)
     return (SUCCESS);
 }
 
+#ifdef ME_SOUND
 bool8 S9xSPCDump (const char *filename)
 {
     static uint8 header [] = {
@@ -1210,6 +1240,7 @@ bool8 S9xSPCDump (const char *filename)
     S9xSetSoundMute (FALSE);
     return (TRUE);
 }
+#endif
 
 bool8 S9xUnfreezeZSNES (const char *filename)
 {
@@ -1386,6 +1417,7 @@ bool8 S9xUnfreezeZSNES (const char *filename)
 		READ_STREAM (Memory.RAM, 128 * 1024, fs);
 		READ_STREAM (VRAM, 64 * 1024, fs);
 		
+#ifdef ME_SOUND
 		if (Settings.APUEnabled)
 		{
 			// SNES SPC700 RAM (64K)
@@ -1452,16 +1484,7 @@ bool8 S9xUnfreezeZSNES (const char *filename)
 			(IAPUuncached.RAM) [0xf2] = saved;
 			
 			S9xSetSoundMute (FALSE);
-//#ifdef ME_SOUND		
 		apu_init_after_load|=2;
-//#else				
-//			(IAPUuncached.PC) = (IAPUuncached.RAM) + (APURegistersUncached.PC);
-//			S9xAPUUnpackStatus ();
-//			if (APUCheckDirectPage ())
-//				(IAPUuncached.DirectPage) = (IAPUuncached.RAM) + 0x100;
-//			else
-//				(IAPUuncached.DirectPage) = (IAPUuncached.RAM);
-//#endif		
 
 			Settings.APUEnabled = TRUE;
 			(IAPU_APUExecuting) = TRUE;
@@ -1472,6 +1495,7 @@ bool8 S9xUnfreezeZSNES (const char *filename)
 			(IAPU_APUExecuting) = FALSE;
 			S9xSetSoundMute (TRUE);
 		}
+#endif
 		
 		if (Settings.SuperFX)
 		{
@@ -1655,7 +1679,9 @@ READ_STREAM(&temp, 4, fs);
 		S9xFixColourBrightness ();
 		IPPU.RenderThisFrame = FALSE;
 		
+#ifdef ME_SOUND
 		S9xFixSoundAfterSnapshotLoad (1);
+#endif
 		ICPU.ShiftedPB = Registers.PB << 16;
 		ICPU.ShiftedDB = Registers.DB << 16;
 		S9xSetPCBase (ICPU.ShiftedPB + Registers.PCw);

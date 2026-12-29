@@ -5,6 +5,7 @@
 #include "movie.h"
 #include "crosshairs.h"
 #include "fxemu.h"
+#include "fscompat.h"
 
 extern char SaveDir[];
 extern char LaunchDir[];
@@ -42,10 +43,9 @@ std::string S9xGetDirectory (enum s9x_getdirtype dirtype)
     return std::string(LaunchDir);
 }
 
-Stream * S9xMSU1OpenFile (const char *msu1_ext, bool skip_error)
+std::string S9xGetFilenameInc (std::string ext, enum s9x_getdirtype dirtype)
 {
-    (void)msu1_ext; (void)skip_error;
-    return NULL;
+    return S9xGetDirectory(dirtype) + "/snes9x" + ext;
 }
 
 extern "C" {

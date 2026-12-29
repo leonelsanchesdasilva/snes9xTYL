@@ -98,11 +98,25 @@
 #include "cpuexec.h"
 #include "ppu.h"
 #include "snapshot.h"
+#ifdef ME_SOUND
 #include "apu.h"
-#include "display.h"
-#include "gfx.h"
 #include "soundux.h"
 #include "spc700.h"
+#else
+#include "apu/apu.h"
+#ifndef MAX_BUFFER_SIZE
+#define MAX_BUFFER_SIZE (1024 * 16)
+#endif
+static struct {
+	int sound_fd;
+	int buffer_size;
+	int sound_switch;
+	bool8 mute_sound;
+	bool8 encoded;
+} stSoundStatus;
+#endif
+#include "display.h"
+#include "gfx.h"
 #include "psp/counter.h"
 //#include "spc7110.h"
 
@@ -797,6 +811,7 @@ void S9xAutoSaveSRAM() {
 ////////////////////////////////////////////////////////////////////////////////////////
 //
 ////////////////////////////////////////////////////////////////////////////////////////
+#ifdef ME_SOUND
 bool8 S9xOpenSoundDevice( int mode, bool8 stereo, int buffer_size )
 {
 	(stSoundStatus.mute_sound)  = TRUE;
@@ -822,6 +837,28 @@ bool8 S9xOpenSoundDevice( int mode, bool8 stereo, int buffer_size )
 	(stSoundStatus.mute_sound)  = FALSE;
 	return TRUE;
 }
+#else
+bool8 S9xOpenSoundDevice( void )
+{
+	int buffer_size = Settings.SoundBufferSize > 0 ? (int)Settings.SoundBufferSize : 512;
+	stSoundStatus.mute_sound  = TRUE;
+	stSoundStatus.sound_switch = 255;
+	stSoundStatus.buffer_size  = buffer_size;
+	stSoundStatus.encoded      = FALSE;
+	stSoundStatus.sound_fd = sceAudioChReserve( -1, buffer_size, 0 );
+	if ( stSoundStatus.sound_fd < 0 ){
+		return FALSE;
+	}
+	stSoundStatus.buffer_size *= 4;
+	if ( stSoundStatus.buffer_size > MAX_BUFFER_SIZE ){
+		stSoundStatus.buffer_size = MAX_BUFFER_SIZE;
+	}
+	samples_error = 0;
+	current_SoundBuffer = 0;
+	stSoundStatus.mute_sound  = FALSE;
+	return TRUE;
+}
+#endif
 
 ////////////////////////////////////////////////////////////////////////////////////////
 //
@@ -1346,50 +1383,24 @@ return;
 ////////////////////////////////////////////////////////////////////////////////////////
 //
 ////////////////////////////////////////////////////////////////////////////////////////
+#ifdef ME_SOUND
 static int S9xProcessSound (SceSize ,void *) {
 	int i;
-#ifndef ME_SOUND
-	uint8 *apu_ram_save;
-#endif
 	u32 sample_count=(stSoundStatus.buffer_size)>>1;
-//debug_log( "Thread start!" );
 	memset((char*)SoundBuffer[0],0,sample_count*2);
 	memset((char*)SoundBuffer[1],0,sample_count*2);
-
-#ifndef ME_SOUND
-	apu_ram_save=IAPU.RAM;
-	memcpy(&IAPU,&IAPUuncached,sizeof(struct SIAPU));
-	IAPU.RAM=apu_ram_save;
-	memcpy(IAPU.RAM,IAPUuncached.RAM,0x10000);
-
-	memcpy(&APUPack.APU,&APUuncached,sizeof(struct SAPU));
-#endif
-	//do it each time since it's updatable from menu
 	for (i = 0; i < 256; i++) S9xAPUCycles [i] = (int)S9xAPUCycleLengths [i] * (int)(IAPU.OneCycle) *os9x_apu_ratio / 256;
-#ifndef ME_SOUND
-	memcpy(&APURegisters,&APURegistersUncached,sizeof(struct SAPURegisters));
-
-	IAPU.DirectPage+=(IAPU.RAM)-(IAPUuncached.RAM);
-	IAPU.PC+=(IAPU.RAM)-(IAPUuncached.RAM);
-#endif
-#ifdef ME_SOUND
-	//sceKernelDcacheWritebackInvalidateAll();
 	me_StartSound();
 	me_sound_t *p=(me_sound_t *)((int)(&me_sound_data)|0x40000000);
-	//sceKernelDelayThread(1000);
 	do {
 		if (!Settings.ThreadSound) break;
-		//play buffer
 		i=p->buffer_idx;
 		p->mixsample_flag=1;
 
 		if ((os9x_apuenabled==2)&&(!os9x_paused)) {
 			sceAudioOutputPannedBlocking( (stSoundStatus.sound_fd), MAXVOLUME, MAXVOLUME, (char*)((int)SoundBuffer[i]|0x00000000));
 		} else {
-			// [Shoey] Uncommented next 2 lines
-			//memset((char*)SoundBuffer[current_SoundBuffer],0,sample_count*2);
-			//sceAudioOutputPannedBlocking( (so->sound_fd), MAXVOLUME, MAXVOLUME, (char*)((int)SoundBuffer[i]|0x00000000));
-			sceKernelDelayThread(200*1000);//200ms wait
+			sceKernelDelayThread(200*1000);
 		}
 	} while (Settings.ThreadSound);
 	p->exit=1;
@@ -1397,107 +1408,30 @@ static int S9xProcessSound (SceSize ,void *) {
 	memcpy(&APUPack,(void*)UNCACHE_PTR(&APUPack),sizeof(struct SAPUPACK));
 	memcpy(&SoundData,(void*)UNCACHE_PTR(&SoundData),sizeof(SSoundData));
 	memcpy((void*)NORMAL_PTR(IAPU.RAM),(void*)UNCACHE_PTR(IAPU.RAM),0x10000);
-
-#else
-	do {
-		int i;
-		u32 *src,*dst;
-
-		//check if reset or load snapshot occured
-		if (apu_init_after_load) {
-			if ((apu_init_after_load)&1) {
-				S9xResetSound (TRUE);
-
-				apu_ram_save=IAPU.RAM;
-				memcpy(&IAPU,&IAPUuncached,sizeof(struct SIAPU));
-				IAPU.RAM=apu_ram_save;
-				memcpy(IAPU.RAM,IAPUuncached.RAM,0x10000);
-
-//				memcpy(&APUPack.APU,&APUuncached,sizeof(struct SAPU));
-				//do it each time since it's updatable from menu
-				for (i = 0; i < 256; i++) S9xAPUCycles [i] = (int)S9xAPUCycleLengths [i] * (int)(IAPU.OneCycle) *os9x_apu_ratio / 256;
-
-				memcpy(&APURegisters,&APURegistersUncached,sizeof(struct SAPURegisters));
-				IAPU.DirectPage+=(IAPU.RAM)-(IAPUuncached.RAM);
-  			IAPU.PC+=(IAPU.RAM)-(IAPUuncached.RAM);
-
-    		S9xSetEchoEnable (0);
-    	}
-			if ((apu_init_after_load)&2) {
-				(IAPU.PC) = (IAPU.RAM) + (APURegisters.PC);
-
-				S9xAPUUnpackStatus ();
-				if (APUCheckDirectPage ()) (IAPU.DirectPage) = (IAPU.RAM) + 0x100;
-				else(IAPU.DirectPage) = (IAPU.RAM);
-				S9xFixSoundAfterSnapshotLoad (1);
-				if (os9x_apuenabled==2) S9xSetSoundMute( false );
-			}
-			apu_init_after_load=0;
-		}
-
-		if ((os9x_apuenabled==2)&&(!os9x_paused)&&((apu_init_after_load)==0) ) {
-			if (snd_freqratio==(1<<16)) { // 1/1
-	  			S9xMixSamples((uint8*)SoundBuffer[current_SoundBuffer],sample_count);//stereo & 16bits
-	  		} else if (snd_freqratio==(1<<15)) { // 1/2
-	  			S9xMixSamples((uint8*)SoundBuffer[2],sample_count>>1);//stereo & 16bits
-				src=(u32*)SoundBuffer[2];
-	  			dst=(u32*)SoundBuffer[current_SoundBuffer];
-	  			for (i=sample_count>>2;i;i--) {
-	  				*dst++=*src;
-	  				*dst++=*src++;
-	  			}
-	  		} else { //generic case, missing some real interpolation
-	  			S9xMixSamples((uint8*)SoundBuffer[2],(sample_count*snd_freqratio)>>16);//stereo & 16bits
-				src=(u32*)SoundBuffer[2];
-	  			dst=(u32*)SoundBuffer[current_SoundBuffer];
-	  			for (i=sample_count>>1;i;i--) {
-	  				*dst++=*src;
-	  				snd_freqerr+=snd_freqratio;
-	  				if (snd_freqerr&(1<<16)) {
-		  				snd_freqerr&=(1<<16)-1;
-	  					src++;
-	  				}
-	  			}
-			}
-	  		i=current_SoundBuffer;
-  			sceAudioOutputPannedBlocking( (stSoundStatus.sound_fd), MAXVOLUME, MAXVOLUME, (char*)SoundBuffer[i]);
-  			current_SoundBuffer^=1;
-		} else {
-  			//memset((char*)SoundBuffer[current_SoundBuffer],0,sample_count*2);
-  			//sceAudioOutputPannedBlocking( (so->sound_fd), MAXVOLUME, MAXVOLUME, (char*)SoundBuffer[i]);
-  			sceKernelDelayThread(200*1000);//200ms wait
-  		}
-
-  	//i=current_SoundBuffer;
-  	//sceAudioOutputPannedBlocking( (so->sound_fd), MAXVOLUME, MAXVOLUME, (char*)SoundBuffer[i]);
-  	//current_SoundBuffer^=1;
-
-  } while (Settings.ThreadSound);
-
-
-
-#endif
-
-#ifndef ME_SOUND
-	(APURegisters.PC) = (IAPU.PC) - (IAPU.RAM);
-	S9xAPUPackStatus ();
-	memcpy(&APURegistersUncached,&APURegisters,sizeof(struct SAPURegisters));
-
-	apu_ram_save=IAPUuncached.RAM;
-	memcpy(&IAPUuncached,&IAPU,sizeof(struct SIAPU));
-	IAPUuncached.RAM=apu_ram_save;
-	memcpy(IAPUuncached.RAM,IAPU.RAM,0x10000);
-
-	IAPUuncached.DirectPage+=(IAPUuncached.RAM)-(IAPU.RAM);
-	IAPUuncached.PC+=(IAPUuncached.RAM)-(IAPU.RAM);
-
-
-	//*((int*)(APUPack.APU.OutPorts))=*((int*)(APUPack.APU.OutPorts));//to avoid losing OutPorts value
-	memcpy(&APUuncached,&APUPack.APU,sizeof(struct SAPU));
-	//	debug_log( "thread end");
-#endif
-  return (0);
+	return (0);
 }
+#else
+static int S9xProcessSound (SceSize ,void *) {
+	u32 sample_count=(stSoundStatus.buffer_size)>>1;
+	memset((char*)SoundBuffer[0],0,sample_count*2);
+	memset((char*)SoundBuffer[1],0,sample_count*2);
+	do {
+		if ((os9x_apuenabled==2)&&(!os9x_paused)) {
+			if (S9xGetSampleCount() >= (int)sample_count) {
+				S9xMixSamples((uint8*)SoundBuffer[current_SoundBuffer], sample_count);
+				sceAudioOutputPannedBlocking(stSoundStatus.sound_fd, MAXVOLUME, MAXVOLUME, (char*)SoundBuffer[current_SoundBuffer]);
+				current_SoundBuffer ^= 1;
+			} else {
+				sceKernelDelayThread(1000);
+			}
+		} else {
+			S9xClearSamples();
+			sceKernelDelayThread(200*1000);
+		}
+	} while (Settings.ThreadSound);
+	return (0);
+}
+#endif
 // main->call
 void S9xSuspendSoundProcess(void)
 {
@@ -1549,6 +1483,7 @@ static void InitSoundThread(){
 		ErrorExit( "Thread failed" );
 		return;
 	}
+#ifdef ME_SOUND
 	Settings.SoundPlaybackRate = os9x_sndfreq;
 	snd_freqratio = (u32)(Settings.SoundPlaybackRate)*(1<<16) / 44100;
 	snd_freqerr=0;
@@ -1564,6 +1499,14 @@ static void InitSoundThread(){
 	while (apu_init_after_load) {
 		sceKernelDelayThread(100*1000);
 	}
+#else
+	Settings.SoundPlaybackRate = os9x_sndfreq;
+	Settings.SoundInputRate = 32040;
+	samples_error = 0;
+	current_SoundBuffer = 0;
+	Settings.ThreadSound = true;
+	sceKernelStartThread( g_sndthread, 0, 0 );
+#endif
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////
@@ -3611,7 +3554,11 @@ static int init_snes_rom() {
   	msgBoxLines(s9xTYL_msg[ERR_INIT_SNES], 2 * 60);
 		return -1;
 	}
+#ifdef ME_SOUND
 	S9xInitSound( Settings.SoundPlaybackRate, Settings.Stereo, Settings.SoundBufferSize );
+#else
+	S9xInitSound( Settings.SoundBufferSize );
+#endif
 	S9xSetSoundMute( TRUE );
 
 	uint32 saved_flags = CPU.Flags;
