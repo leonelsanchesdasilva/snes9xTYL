@@ -416,11 +416,10 @@ static void ErrorExit(const char *msg)
 	char tmp_str[256];
 	sprintf(tmp_str,"%s/erorr.txt",LaunchDir);
 	f = fopen(tmp_str,"wb");
-	if (!f){
-		//("cannot save settings");
+	if (f){
+		fwrite(msg,1,strlen(msg),f);
+		fclose(f);
 	}
-	fwrite(msg,1,strlen(msg),f);
-	fclose(f);
     sceKernelExitGame();
 }
 ////////////////////////////////////////////////////////////////////////////////////////

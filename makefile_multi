@@ -39,6 +39,9 @@ LIBS = -ljpeg -lpng -lz -lstdc++ \
 
 
 EXTRA_TARGETS = $(PSP_EBOOT)
+ifdef ME_ACTIVE
+EXTRA_TARGETS += $(RELEASE_DIR)/mediaengine.prx
+endif
 
 # use my own target - thx to zelurker for pointing this to me in neocdpsp ;-)
 PSP_EBOOT_TITLE = $(EMUNAME_VERSION)
@@ -129,5 +132,11 @@ $(OUT_DIR)/%.o: $(SRC_DIR)/%.s
 	@mkdir -p $(dir $@)
 	$(CC) $(ASFLAGS) -c $< -o $@
 
+$(RELEASE_DIR)/mediaengine.prx:
+	$(MAKE) -C $(SRC_DIR)/psp/mediaengineprx
+	cp $(SRC_DIR)/psp/mediaengineprx/mediaengine.prx $(RELEASE_DIR)/mediaengine.prx
+
 clean:
+	$(MAKE) -C $(SRC_DIR)/psp/mediaengineprx clean
+	rm -f $(RELEASE_DIR)/mediaengine.prx
 OBJS += $(addprefix $(OUT_DIR)/,$(MEOBJ) $(NETOBJ) $(HOMEHOOKOBJ))
