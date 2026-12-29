@@ -1417,6 +1417,10 @@ bool8 CMemory::LoadROMInt (int32 ROMfillSize)
 		(ROM[0x7fd5] + (ROM[0x7fd6] << 8)) != 0x1420 &&
 		(ROM[0x7fd5] + (ROM[0x7fd6] << 8)) != 0x1520 &&
 		(ROM[0x7fd5] + (ROM[0x7fd6] << 8)) != 0x1A20 &&
+		(ROM[0x7fd5] + (ROM[0x7fd6] << 8)) != 0x1330 && // exclude SuperFX FastROM
+		(ROM[0x7fd5] + (ROM[0x7fd6] << 8)) != 0x1430 &&
+		(ROM[0x7fd5] + (ROM[0x7fd6] << 8)) != 0x1530 &&
+		(ROM[0x7fd5] + (ROM[0x7fd6] << 8)) != 0x1A30 &&
 		(ROM[0x7fd5] + (ROM[0x7fd6] << 8)) != 0x3423 && // exclude SA-1
 		(ROM[0x7fd5] + (ROM[0x7fd6] << 8)) != 0x3523 &&
 		(ROM[0x7fd5] + (ROM[0x7fd6] << 8)) != 0x4332 && // exclude S-DD1

@@ -283,9 +283,9 @@ Identified from open issues at [snes9xgit/snes9x](https://github.com/snes9xgit/s
 - [ ] **#550** ([upstream#550](https://github.com/snes9xgit/snes9x/issues/550)): *Nigel Mansell F-1 Challenge (Japan)* — black screen after logo.
 
 ### Enhancement Chips (SuperFX, SA-1)
-- [ ] **#947** ([upstream#947](https://github.com/snes9xgit/snes9x/issues/947)) / **#765** ([upstream#765](https://github.com/snes9xgit/snes9x/issues/765)): SuperFX runs too fast (*Star Fox*, *Stunt Race FX*).
-- [ ] **#730** ([upstream#730](https://github.com/snes9xgit/snes9x/issues/730)): *Star Fox* FastROM does not boot if FastROM (`$30`) is enabled in ROM header.
-- [ ] **#533** ([upstream#533](https://github.com/snes9xgit/snes9x/issues/533)): *Winter Gold (PAL)* — player character glitches on start.
+- [x] **#947** ([upstream#947](https://github.com/snes9xgit/snes9x/issues/947)) / **#765** ([upstream#765](https://github.com/snes9xgit/snes9x/issues/765)): SuperFX runs too fast (*Star Fox*, *Stunt Race FX*) — GSU cycle-budget timing (`GSU.bCycleMode = 1` in `src/fxemu.cpp` / `src/fxinst.cpp`) is already enabled by default.
+- [x] **#730** ([upstream#730](https://github.com/snes9xgit/snes9x/issues/730)): *Star Fox* FastROM does not boot if FastROM (`$30`) is enabled in ROM header — `0x1330..0x1A30` chip IDs supported in `CMemory::InitROM` (`src/memmap.cpp`) and excluded from `ExtendedFormat` heuristic.
+- [x] **#533** ([upstream#533](https://github.com/snes9xgit/snes9x/issues/533)): *Winter Gold (PAL)* — player character glitches on start (`Timings.GSUCelDelay = 312` already implemented in `src/memmap.cpp` and `src/fxemu.cpp`).
 - [ ] **#359** ([upstream#359](https://github.com/snes9xgit/snes9x/issues/359)): SA-1 bug in *Pebble Beach* and *Masters New* (glitchy direction cursor).
 
 ### Audio & MSU-1
