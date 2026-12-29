@@ -21,7 +21,11 @@
 struct CMemory
 {
 	enum
+#ifdef __PSP__
+	{ MAX_ROM_SIZE = 0x600000 };
+#else
 	{ MAX_ROM_SIZE = 0x1000000 };
+#endif
 
 	enum file_formats
 	{ FILE_ZIP, FILE_JMA, FILE_DEFAULT };
