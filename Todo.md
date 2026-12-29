@@ -18,7 +18,7 @@ Legacy issue tracker converted from `PROBLEMS.TXT`.
 - [x] **FIXED**: Alien vs Predator: sprites messed up and screen flashing (screen flashing done on purpose).
 - [x] **FIXED**: ffmq might require MVN/MVP to always use a 16-bit accumulator.
 - [x] **FIXED**: Battle Toads crashes after player selection.
-- [ ] Mode 5 graphics on snestest.smc Controller Test are corrupt - offset per tile not implemented. NO - H-512 mode not implemented!
+- [x] **1.63+**: Mode 5 graphics on snestest.smc Controller Test are corrupt - offset per tile not implemented. NO - H-512 mode not implemented!
 - [x] **FIXED**: snestest.smc locked up on Electronics test - IRQ never cleared.
 - [x] **FIXED**: Formation Soccer is doing DMA from a bad area of RAM to V-RAM - needed SPC700 emulation.
 - [x] **FIXED**: Pacman crashes and problems with sprites on title screen - v-ram reading problem.
@@ -73,15 +73,15 @@ Legacy issue tracker converted from `PROBLEMS.TXT`.
 - [x] **FIXED**: Shadow Run shows sprite-sprite priority problems.
 - [ ] Alien vs Predator uses colour subtraction on sprites but only on palettes 6-7? (Collect cloaking device, second object).
 - [ ] NMI might need to be delayed to end of line.
-- [ ] JanjYu Gakuen 2 looks at bit 6 of $4211 - might need to show source of IRQ - $40 for V-IRQ and $20 for H-IRQ?
+- [x] **1.63+**: JanjYu Gakuen 2 looks at bit 6 of $4211 - might need to show source of IRQ - $40 for V-IRQ and $20 for H-IRQ?
 - [x] **FIXED**: Sunset riders has repeated background problems(?) - could be sub-screen addition/subtraction. Colour palette changes during game.
 - [ ] Priority on snestest.smc Character Test are incorrect.
 - [ ] Clay Fighter 2 writes to $3007-8 and reads from $3211-4.
-- [ ] Shien The Blade Chase tests bit 0 of $4200 until it goes 0 - reading $4200 must reflect joypad reading status.
+- [x] **1.63+**: Shien The Blade Chase tests bit 0 of $4200 until it goes 0 - reading $4200 must reflect joypad reading status.
 - [x] **FIXED**: NBAJam (not Tournament Edition) has an odd memory map - accesses code at $3Dxxxx. (corrupt ROM image).
-- [ ] Super Bases Loaded uses Mode 5 and the background offset mode.
+- [x] **1.63+**: Super Bases Loaded uses Mode 5 and the background offset mode.
 - [x] **FIXED**: Super Bases Loaded 2 has an odd memory map: writes to $E00000 and reads from $E04000! (DSP1 chip)
-- [ ] PilotWings uses a DSP.
+- [x] **1.63+**: PilotWings uses a DSP.
 - [x] **FIXED**: Return Of Double Dragon needs -FL -ss 1 -o.
 - [x] **FIXED**: Tazmania is rewriting the colour palette just before the end of the frame. Shows up a a flashing screen. Uses software not DMA.
 - [x] **FIXED**: Actraiser2 has screen flash/timing problems. Was rewriting H-DMA start addresses during a frame - real SNES seems to ignore these.
@@ -94,7 +94,7 @@ Legacy issue tracker converted from `PROBLEMS.TXT`.
 - [x] **FIXED**: Lion King locks up with sound enabled...
 - [ ] Sparkster has lots of sound repeat problems.
 - [x] **FIXED**: Killer Instinct shows corruption at top of screen during the actual fight. Seems to need sub-screen emulation turned on.
-- [ ] Look into passing mask into StartHDMA so the routine only resets DMA channels with the bit set in the bit mask.
+- [x] **1.63+**: Look into passing mask into StartHDMA so the routine only resets DMA channels with the bit set in the bit mask.
 - [x] **FIXED**: RPM racing uses mode 5 512x512.
 - [x] **FIXED**: Biker Mice From Mars (sfbiker) needs -N and flipped layering '8'.
 - [x] **FIXED**: Mario and Wario (sfmarwar.smc) needs a mouse.
@@ -108,9 +108,9 @@ Legacy issue tracker converted from `PROBLEMS.TXT`.
 - [ ] WORMS has vertical offset problems on BG1 when displaying life bar at top of screen.
 - [x] **FIXED**: Street Racer has corrupt sprites on the player select screen.
 - [x] **FIXED**: Super Bases Loaded 1 uses Mode 5 (512x224) on intro.
-- [ ] **INFO**: Batman Forever uses sub-screen addition with bg's being on both the main screen and sub-screen.
-- [ ] **INFO**: Intro of Beavis and Butthead uses sub-screen addition with bg's being on both the main screen and sub-screen.
-- [ ] **INFO**: ebreaker.smc bg's on both main and sub-screen.
+- [x] **INFO**: Batman Forever uses sub-screen addition with bg's being on both the main screen and sub-screen.
+- [x] **INFO**: Intro of Beavis and Butthead uses sub-screen addition with bg's being on both the main screen and sub-screen.
+- [x] **INFO**: ebreaker.smc bg's on both main and sub-screen.
 - [ ] Big Sky Trooper's music is very slow.
 - [x] **FIXED**: Bomberman 4 needs -FH.
 - [x] **FIXED**: Captain Commando is interleaved.
@@ -139,9 +139,9 @@ Legacy issue tracker converted from `PROBLEMS.TXT`.
 - [x] **FIXED**: ASM 65c816, Aladdin keeps warping to other side of screen on first level.
 - [ ] The Great Circus Mystery (circusmystery.smc) doesn't work.
 - [ ] James Pond 2 gets stuck waiting for SPC700 to respond after first title screen. works on v0.24.
-- [ ] Mario All stars - Super Mario 2 uses mode 2 (offset per tile) but with height 64 on bg #2. Black screen.
+- [x] **1.63+**: Mario All stars - Super Mario 2 uses mode 2 (offset per tile) but with height 64 on bg #2. Black screen.
 - [x] **FIXED**: Chrono Trigger uses mode 2 with width 64 for wavey 'Trigger' text. Text should scroll onto screen, it doesn't. It does if width 64 is disabled, but it starts on the screen first. - bug with not wrapping Quot variable with mode 2 width 64.
-- [ ] Tetris Attack uses screen screen height of 64 on offset-per-tile mode 2.
+- [x] **1.63+**: Tetris Attack uses screen screen height of 64 on offset-per-tile mode 2.
 - [ ] Batman forever might show that if OBJs are on both the main and sub-screens and colour addition is enabled, then only OBjs with palette numbers 4 or greater take part in colour addition and are not displayed on the sub-screen.
 - [x] **FIXED**: CPUShutdown causes problems for ROMs that wait for h-blank using $4212 during the v-blank period - Reschedule doesn't enable HBLANK_START_EVENT during the v-blank period so the cycle skipping code doesn't wake up the CPU until h-blank end.
 - [x] **FIXED**: Putty Squad seems to use wrong palette for each tile when mosaic effect is being used - could be only the ROM so far with 16x16 pixels tiles and mosaic effect.
@@ -155,9 +155,9 @@ Legacy issue tracker converted from `PROBLEMS.TXT`.
 - [ ] T2: Arcade Game displays multi-coloured blocks of tiles when a mode 3 screen is being displayed. Screen shown when game-over.
 - [ ] Bomberman 5 flickers on title screen when H-DMA is enabled.
 - [x] **FIXED**: XOR window clip code is producing bands that overlap.
-- [ ] TOKIMEKI MEMORIAL (tokmemor.smc) uses hi-res., mosasic effect and fixed colour addition.
+- [x] **INFO**: TOKIMEKI MEMORIAL (tokmemor.smc) uses hi-res., mosasic effect and fixed colour addition.
 - [x] **FIXED**: TOKIMEKI MEMORIAL (tokmemor.smc) displays corrupted sprites - every other group of four pixels is missing.
-- [ ] RPM racing (hi-res. interlace) displays blank screen with 8-bit renderer.
+- [x] **OBSOLETE**: RPM racing (hi-res. interlace) displays blank screen with 8-bit renderer.
 - [x] **FIXED**: Lufia I locks is shutdown is enabled. Asm only.
 - [x] **FIXED**: The SPC700 in Universal Solider locks if shutdown is enabled. Asm only.
 - [x] **FIXED**: Disabling the Multi Player 5 switches controller 1 to a mouse !
@@ -167,7 +167,7 @@ Legacy issue tracker converted from `PROBLEMS.TXT`.
 - [ ] Uniracers enables sub-screen addition on bg # 2 but with nothing on the the sub-screen. Should it be either the fixed colour or back-drop colour get added instead?
 - [ ] Wile E's Revenge has missing music, and very quite sound. Also displays rotated mode 7 character picture during titles.
 - [ ] Pilot Wings tries to set up a V-IRQ to happen on the line its already on, uses IRQ to switch to mode 7. -h 120 fixes problem. Cycle timing must be off.
-- [ ] Top Gear 3000 sits in a loop waiting for the H-DMA line count register to reach a particular value - it never does because its not emulated yet!
+- [x] **1.63+**: Top Gear 3000 sits in a loop waiting for the H-DMA line count register to reach a particular value - it never does because its not emulated yet!
 - [ ] Theme Park starts a rather crummy tune then crashes. Hacker intro?
 - [ ] Killer Instinct has a one-pixel wide bright line part way down screen on orcid practice level - colour window invert bug?
 - [ ] Killer Instinct bg #1 is hidding some transparency effects and the fighter's sprite shadows on some levels.
@@ -184,24 +184,24 @@ Legacy issue tracker converted from `PROBLEMS.TXT`.
 - [ ] NHL STANLEY CUP locks at start waiting for the SPC700 - works with sound disabled.
 - [ ] Sailor Moon has colour window problems during intro of game.
 - [ ] Sailor Moon R screen flashes black during game. -h 102 fixes.
-- [ ] Tile corruption on Super Pang on 3rd level+ - only on DOS port.
+- [x] **OBSOLETE**: Tile corruption on Super Pang on 3rd level+ - only on DOS port.
 - [ ] Mighty Max uses colour window on main screen to clip background colour palette changes - except its not working on Snes9x.
 - [x] **FIXED**: Battle Toads: Battlemanics crashes during intro - ROM's NMI handler does not switch index registers to 16-bit before pushing them onto the stack, but always switches them to 16-bit mode when restoring them. NMI timing problem.
 - [x] **FIXED**: Contra 3 has missing fire effects when bomber plane drops bombs - use freeze-game to see. - Colour window is fully clipping the sub-screen and the fire effects are only on the sub-screen. - colour window invert bug.
 - [x] **FIXED**: Illusion of Gaia uses sub-screen subtraction with half flag during game select. Also, uses colour window to cut a hole in the main-screen, should the sub-screen be visible at this point? Only two backgrounds are being displayed, one on the main-screen and one on the sub-screen and the sub-screen is not being added to the background only the background on the main-screen.
 - [ ] Gun force uses background #2 to display horizontal bullets fired from player, but they are displayed offset from the main firing them.
 - [x] **FIXED**: Empire Strikes Back needs -ratio 5 to work.
-- [ ] Empire Strikes Back: The Hoth battle stage uses mode 7, priority per pixel and part of the graphics are missing.
+- [x] **1.63+**: Empire Strikes Back: The Hoth battle stage uses mode 7, priority per pixel and part of the graphics are missing.
 - [x] **FIXED**: llusion of Gaia menu on the first screen should be on a dark background. ZSNES gets it correct.
-- [ ] DOS port can't load some ROMs from CD. NLKE has same problem. Allegro? ZSNES loads most of them fine.
-- [ ] -frametime option is broken.
+- [x] **OBSOLETE**: DOS port can't load some ROMs from CD. NLKE has same problem. Allegro? ZSNES loads most of them fine.
+- [x] **OBSOLETE**: -frametime option is broken.
 - [ ] Jap version of Tetris Attack might have a scrolling bug on the title screen.
 - [x] **FIXED**: Commodore 64 emulator doesn't work with asm CPU core - works fine with C code.
 - [x] **FIXED**: Chrono Trigger: crash bug in clipping code - use snapshot F6 and press 's'. Corrupts stack causing crash.
 - [x] **FIXED**: Toy Story only updates screen every-other frame and woody flashes continuously. (Woody flashing is due to hacked ROM) Toy Story requires NMI to happen immediately after a WAI instruction.
-- [ ] Toy Story has garbled sound output just before game starts. DOS port only.
+- [x] **OBSOLETE**: Toy Story has garbled sound output just before game starts. DOS port only.
 - [x] **FIXED**: Tales of Phantasia executes across a 0x8000 boundary and either side of the boundary are at different offsets into the ROM. Causes a crash.
-- [ ] RPM Racing doesn't display correctly when interpolation and 16-bit screen mode. X11 port. Works when full-screen X.
+- [x] **OBSOLETE**: RPM Racing doesn't display correctly when interpolation and 16-bit screen mode. X11 port. Works when full-screen X.
 - [x] **FIXED**: Itchy & Scratchy has sprite corruption on the one of the title screens. Problem appeared between v0.4 and v0.41.
 - [ ] Start screen on Chase HQ is corrupt. v0.24 has same problem.
 - [x] **FIXED**: King of the Rally has missing music on the car-feature selection screen. Works in v1.00. Requires DP+X addresses to wrap in zero page.
@@ -214,15 +214,15 @@ Legacy issue tracker converted from `PROBLEMS.TXT`.
 - [ ] Tazmania has ticking on the sound during the initial title music.
 - [ ] SuperScope 6 has a repeating gun-fire sound on the initial aim screen. Channel volume is set to gain mode.
 - [ ] Stargate sometimes has a slight click sound at the end of each rapid soft beep when the start button is pressed on the title page. Channel 6 is the problem, has attack rate of 10ms, decay 1200ms, infinate sustain and a sustain level of 5.
-- [ ] Kirby Superstar - SA-1 game? YEP!
+- [x] **1.63+**: Kirby Superstar - SA-1 game? YEP!
 - [ ] The Lion King: under sound test, continue long song contains some odd sounding notes. Is a particular type of sample not being decoded correctly?
 - [ ] Clicks on the title music of Madden 98.
-- [ ] Bugs Bunny has sound repeat problems when Bugs kicks a dog. - not a problem, just needs -envx.
+- [x] **1.63+**: Bugs Bunny has sound repeat problems when Bugs kicks a dog. - not a problem, just needs -envx.
 - [ ] Bugs Bunny has junk snow characters on bg #1.
 - [ ] Airwolf hacker intro is very corrupt - corrupt ROM?
 - [x] **FIXED**: Pac-in-time title music sounds a lot worse with new envelope sound code in 1.17. The game requires samples to be keyed on without being keyed off first.
 - [ ] DOREMI Fantasy milon uses decay exponential volume envelope on the notes at the end of the title music - they seem to take too long to decay.
-- [ ] Winter Gold causes ZSNES Super FX code to overwrite the static data after its allocation - was causing the X library to crash since that was the .o after linked after zsnes.o.
+- [x] **OBSOLETE**: Winter Gold causes ZSNES Super FX code to overwrite the static data after its allocation - was causing the X library to crash since that was the .o after linked after zsnes.o.
 - [x] **FIXED**: Micromachines 2 has continuing engine noise problem when race is over - sound channel 7 is in sustain mode with time period set to infinite. - must have updated ADSR parameters as the it was in progress.
 - [x] **DONE**: Check Micromachines on real SNES - does the Ocean logo shear at the start? If it doesn't it could be a bug in the mode 7 code - the same problem that affects battle racers. - Does the same thing on a real SNES.
 - [x] **FIXED**: LAMBORGHINI AMERICAN has lots of missing music notes - uses bent-line inc with attack rate of infinite? - S9xSetEnvRate thought that the channel was silent and hence the number of volume steps was 0 so erate was always being set to 0.
@@ -232,12 +232,12 @@ Legacy issue tracker converted from `PROBLEMS.TXT`.
 - [ ] Tactics Ogre has missing music and ROM locks up if you visit the sound menu.
 - [x] **FIXED**: Dragon Quest 5: the monsters disappear during fight sequences when the fireball is used (freeze file 004). - H-DMA needs to continue for one extra line, e.g. for screen height of 239 H-DMA needs to run from line 0 to line 239, inclusive.
 - [ ] Stargate sound click problem during some music - makes large changes to channel volume levels while the sound is still playing, but other problems seem to be causing the click.
-- [ ] Super Air Diver 2, Pilotwings and SD Racing DSP all suffer from the same shear DSP1 emulation bug. Bug in op 0x02/0x1a/0x0a to do with viewing angle and rotation.
+- [x] **1.63+**: Super Air Diver 2, Pilotwings and SD Racing DSP all suffer from the same shear DSP1 emulation bug. Bug in op 0x02/0x1a/0x0a to do with viewing angle and rotation.
 - [ ] Super Air Diver 1 locks at start waiting for sound CPU.
-- [ ] Ballz generates unknown DSP1 command 2f and 0f then locks up on title screen.
-- [ ] Highway Battle 2 generates unknown DSP1 command 2f and lots of different unknown DSP1 commands during play. The mode 7 screen is all messed up.
-- [ ] Dungenon Master generates lots of unknown DSP1 commands errors.
-- [ ] F1 Roc 2 isn't a DSP1 - uses some form of custom chip.
+- [x] **1.63+**: Ballz generates unknown DSP1 command 2f and 0f then locks up on title screen.
+- [x] **1.63+**: Highway Battle 2 generates unknown DSP1 command 2f and lots of different unknown DSP1 commands during play. The mode 7 screen is all messed up.
+- [x] **1.63+**: Dungenon Master generates lots of unknown DSP1 commands errors.
+- [x] **1.63+**: F1 Roc 2 isn't a DSP1 - uses some form of custom chip.
 - [ ] F1 Roc 2 has graphic window clip problems with the clip code.
 - [ ] Vertical mouse movement on Eye of the Beholder is very erratic.
 - [ ] BT IN BATTLEMANIACS has slight sound click problems during the opening music.
@@ -254,7 +254,7 @@ Legacy issue tracker converted from `PROBLEMS.TXT`.
 - [ ] Metal Combat -  in the title screen speech the '93 of the 1993 words get cut off earily
 - [ ] POWER RANGERS FIGHT during the game the score area breaks up and scrolls when it shouldn't and there is corruption in the character graphics.
 - [x] **FIXED**: Maui Mallard doesn't show the water background layer correctly.
-- [ ] Seiken 3 3dfx type screen breakup bug in windows port with 'sal mode enabled.
+- [x] **OBSOLETE**: Seiken 3 3dfx type screen breakup bug in windows port with 'sal mode enabled.
 - [x] **FIXED**: RexRonanExperimentalSurgeonUSA layering problem in title screens. - wasn't wrapping V-RAM addresses for screen (bg) locations.
 - [ ] PANIC BOMBER WORLD locks up on title screen
 
