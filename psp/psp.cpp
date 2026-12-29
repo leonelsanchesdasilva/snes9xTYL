@@ -164,8 +164,8 @@ PSP_HEAP_SIZE_KB(12000);
 profile_t profile_data;
 #endif
 #include "psp_net.h"
-extern "C" {
 #include "cheats.h"
+extern "C" {
 
 #ifdef USE_ADHOC
 #include "pspadhoc.h"
@@ -3458,7 +3458,8 @@ static int init_snes_rom() {
 	//Settings
 	///////////////////
 	memset( &Settings, 0, sizeof( Settings ) );
-	memset( &Cheat, 0, sizeof( struct SCheatData ) );
+	S9xInitCheatData();
+	S9xDeleteCheats();
 	// ROM Options
 	Settings.SDD1Pack = true;
   Settings.ForceLoROM = false;

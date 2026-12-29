@@ -131,8 +131,6 @@ extern int os9x_remove(const char *ext);
 
 extern int scroll_message(char **msg_lines,int lines,int start_pos,int exit_only_at_end,char *title);
 
-extern struct SCheatData Cheat;
-
 int state_slot=0;
 int slot_occupied;
 int menu_cnt,menu_cnt2,menu_cnt3,pad_cnt,pad_cnt_acc,menu_panel_pos,menu_scrolling;
@@ -3124,16 +3122,17 @@ static int menu_addRAWcode(char *mode) {
 	sprintf(my_code,"00000000");
 	retval = InputCodeBox(s9xTYL_msg[MENU_CHEATS_ENTERRAW], "%X%X%X%X%X%X - %X%X", my_code);
 	if (!retval) {
+		char code_str[32];
+		char cht_name[64];
 		sscanf (my_code, "%x", &data);
 		uint32 address = data >> 8;
-    uint8 byte = (uint8) data;
+		uint8 byte = (uint8) data;
+		sprintf(code_str, "%06X:%02X", (unsigned int)address, (unsigned int)byte);
+		sprintf(cht_name, "cht%d", psp_cheat_count() + 1);
+		menu_inputName(cht_name);
 		cheats_modified=1;
-		if (S9xAddCheat(1,1,address,byte)) {
+		if (psp_cheat_add(cht_name, code_str) != 0) {
 			msgBoxLines(s9xTYL_msg[ERR_ADD_CODE], 60);
-		} else {
-			sprintf(Cheat.c[Cheat.num_cheats-1].name,"cht%d",Cheat.num_cheats);
-			menu_inputName(Cheat.c[Cheat.num_cheats-1].name);
-			S9xEnableCheat(Cheat.num_cheats-1);
 		}
 	}
 
@@ -3144,8 +3143,6 @@ static int menu_addRAWcode(char *mode) {
 static int menu_addGGcode(char *mode) {
 	int retval=0;
 	char my_code[16],ggcode[16];
-	uint8 byte;
-	uint32 address;
 
 	if (mode) {mode[0]=0;return 0;}
 
@@ -3155,21 +3152,15 @@ static int menu_addGGcode(char *mode) {
 	retval = InputCodeBox(s9xTYL_msg[MENU_CHEATS_ENTERGG], "%X%X%X%X-%X%X%X%X", my_code);
 
 	if (!retval) {
+		char cht_name[64];
 		memcpy(ggcode,my_code,4);
 		memcpy(ggcode+5,my_code+4,5);
 		ggcode[4]='-';
-		const char *res_str=S9xGameGenieToRaw(ggcode,&address,&byte);
-		if (res_str) msgBoxLines(res_str,60);
-		else {
-			//add code to list
-			cheats_modified=1;
-			if (S9xAddCheat(1,1,address,byte)) {
-				msgBoxLines(s9xTYL_msg[ERR_ADD_CODE], 60);
-			} else {
-				sprintf(Cheat.c[Cheat.num_cheats-1].name,"cht%d",Cheat.num_cheats);
-				menu_inputName(Cheat.c[Cheat.num_cheats-1].name);
-				S9xEnableCheat(Cheat.num_cheats-1);
-			}
+		sprintf(cht_name, "cht%d", psp_cheat_count() + 1);
+		menu_inputName(cht_name);
+		cheats_modified=1;
+		if (psp_cheat_add(cht_name, ggcode) != 0) {
+			msgBoxLines(s9xTYL_msg[ERR_ADD_CODE], 60);
 		}
 	}
 	retval=0;
@@ -3179,8 +3170,6 @@ static int menu_addGGcode(char *mode) {
 static int menu_addPARcode(char *mode) {
 	int retval=0;
 	char my_code[16];
-	uint32 address;
-	uint8 byte;
 
 	if (mode) {mode[0]=0;return 0;}
 
@@ -3190,18 +3179,12 @@ static int menu_addPARcode(char *mode) {
 	retval = InputCodeBox(s9xTYL_msg[MENU_CHEATS_ENTERPAR], "%X%X%X%X%X%X%X%X", my_code);
 
 	if (!retval) {
-		const char *res_str=S9xProActionReplayToRaw(my_code,&address,&byte);
-		if (res_str) msgBoxLines(res_str,60);
-		else {
-			//add code to list
-			cheats_modified=1;
-			if (S9xAddCheat(1,1,address,byte)) {
-				msgBoxLines(s9xTYL_msg[ERR_ADD_CODE], 60);
-			} else {
-				sprintf(Cheat.c[Cheat.num_cheats-1].name,"cht%d",Cheat.num_cheats);
-				menu_inputName(Cheat.c[Cheat.num_cheats-1].name);
-				S9xEnableCheat(Cheat.num_cheats-1);
-			}
+		char cht_name[64];
+		sprintf(cht_name, "cht%d", psp_cheat_count() + 1);
+		menu_inputName(cht_name);
+		cheats_modified=1;
+		if (psp_cheat_add(cht_name, my_code) != 0) {
+			msgBoxLines(s9xTYL_msg[ERR_ADD_CODE], 60);
 		}
 	}
 	retval=0;
@@ -3211,8 +3194,6 @@ static int menu_addPARcode(char *mode) {
 static int menu_addGFcode(char *mode) {
 	int retval=0;
 	char my_code[16];
-	uint32 address;
-	uint8 num_bytes,sram,bytes[3],c;
 
 	if (mode) {mode[0]=0;return 0;}
 
@@ -3222,21 +3203,12 @@ static int menu_addGFcode(char *mode) {
 	retval = InputCodeBox(s9xTYL_msg[MENU_CHEATS_ENTERGF], "%X%X%X%X%X%X%X%X%X%X%X%X%X%X", my_code);
 
 	if (!retval) {
-		const char *res_str=S9xGoldFingerToRaw(my_code,&address,&sram,&num_bytes,bytes);
-		if (res_str) msgBoxLines(res_str,60);
-		else {
-			//add code to list
-			cheats_modified=1;
-			for (c = 0; c < num_bytes; c++) {
-			  if (S9xAddCheat (1, 1, address + c, bytes [c])) {
-				msgBoxLines(s9xTYL_msg[ERR_ADD_CODE], 60);
-				break;
-				} else {
-					sprintf(Cheat.c[Cheat.num_cheats-1].name,"cht%d",Cheat.num_cheats);
-					menu_inputName(Cheat.c[Cheat.num_cheats-1].name);
-					S9xEnableCheat(Cheat.num_cheats-1);
-				}
-			}
+		char cht_name[64];
+		sprintf(cht_name, "cht%d", psp_cheat_count() + 1);
+		menu_inputName(cht_name);
+		cheats_modified=1;
+		if (psp_cheat_add(cht_name, my_code) != 0) {
+			msgBoxLines(s9xTYL_msg[ERR_ADD_CODE], 60);
 		}
 	}
 	retval=0;
@@ -3247,18 +3219,20 @@ static int menu_selcode() {
 	int i, sel = 0, cpt=0;
 	int cheats_cur;
 	int cheats_dispnum;
+	int total_cheats = psp_cheat_count();
 	const char *cheats_prevmsg_str = s9xTYL_msg[MENU_CHEATS_PREVPAGE];
 	int cheats_prevmsg_len = strlen(cheats_prevmsg_str);
 
-	if (!Cheat.num_cheats) return -1;
+	if (!total_cheats) return -1;
 
 	for (;;) {
 		menu_basic(1);
 		cpt++;
 
-		cheats_nextpage_available = Cheat.num_cheats - cheats_first > 15;
+		total_cheats = psp_cheat_count();
+		cheats_nextpage_available = total_cheats - cheats_first > 15;
 		cheats_cur = cheats_first;
-		cheats_dispnum = cheats_nextpage_available ? 15 : Cheat.num_cheats - cheats_first;
+		cheats_dispnum = cheats_nextpage_available ? 15 : total_cheats - cheats_first;
 
 		pgFillBoxHalfer(280, 13, 479, 28 + cheats_dispnum * 10 + 3);
 
@@ -3267,19 +3241,19 @@ static int menu_selcode() {
 		mh_print(290 + (cheats_prevmsg_len + 4) * 5, 18, s9xTYL_msg[MENU_CHEATS_NEXTPAGE],
 		cheats_nextpage_available ? CHEATS_ACTIVE_COL : CHEATS_DISABLED_COL);
 		for (i = 0; i < cheats_dispnum; i++) {
+			char cname[64];
+			unsigned int caddr;
+			unsigned char cbyte, cenabled;
+			psp_cheat_get(cheats_cur, cname, sizeof(cname), &caddr, &cbyte, &cenabled);
 			if (i == sel)
 				sprintf(str_tmp,"%c%s:%06X -> %02X",
 					(cpt >> 2) & 1 ? '>' : ' ',
-					Cheat.c[cheats_cur].name,
-					Cheat.c[cheats_cur].address,
-					Cheat.c[cheats_cur].byte);
+					cname, caddr, cbyte);
 			else
 				sprintf(str_tmp,"%s:%06X -> %02X",
-					Cheat.c[cheats_cur].name,
-					Cheat.c[cheats_cur].address,
-					Cheat.c[cheats_cur].byte);
+					cname, caddr, cbyte);
 
-			mh_print(290, 28+i*10, str_tmp, Cheat.c[cheats_cur].enabled ? CHEATS_ACTIVE_COL : CHEATS_DISABLED_COL);
+			mh_print(290, 28+i*10, str_tmp, cenabled ? CHEATS_ACTIVE_COL : CHEATS_DISABLED_COL);
 			cheats_cur++;
 		}
 
@@ -3289,7 +3263,7 @@ static int menu_selcode() {
 				os9x_beep1();
 			}
 		} else if (new_pad & PSP_CTRL_DOWN) {
-			if (sel < Cheat.num_cheats - 1) {
+			if (sel < total_cheats - 1) {
 				sel++;
 				os9x_beep1();
 			}
@@ -3322,12 +3296,12 @@ static int menu_disablecode(char *mode) {
 		mode[0] = 0;
 		return 0;
 	}
-	if (!Cheat.num_cheats) return 0;
+	if (!psp_cheat_count()) return 0;
 
 	int sel = menu_selcode();
 	if (sel < 0) return 0;
 
-	S9xDisableCheat(sel);
+	psp_cheat_disable(sel);
 
 	return 0;
 }
@@ -3337,12 +3311,12 @@ static int menu_enablecode(char *mode) {
 		mode[0] = 0;
 		return 0;
 	}
-	if (!Cheat.num_cheats) return 0;
+	if (!psp_cheat_count()) return 0;
 
 	int sel = menu_selcode();
 	if (sel < 0) return 0;
 
-	S9xEnableCheat(sel);
+	psp_cheat_enable(sel);
 
 	return 0;
 }
@@ -3352,32 +3326,34 @@ static int menu_removecode(char *mode) {
 		mode[0] = 0;
 		return 0;
 	}
-	if (!Cheat.num_cheats) return 0;
+	if (!psp_cheat_count()) return 0;
 
 	int sel = menu_selcode();
 	if (sel < 0) return 0;
 
-	S9xDeleteCheat(sel);
+	psp_cheat_delete(sel);
 
 	return 0;
 }
 
 static int menu_disableallcodes(char *mode) {
-	int i;
+	int i, n;
 	if (mode) {mode[0]=0;return 0;}
 
-	if (!(Cheat.num_cheats)) return 0;
-	for (i=0;i<Cheat.num_cheats;i++) S9xDisableCheat(i);
+	n = psp_cheat_count();
+	if (!n) return 0;
+	for (i=0;i<n;i++) psp_cheat_disable(i);
 	cheats_modified=1;
 	return 0;
 }
 
 static int menu_enableallcodes(char *mode) {
-	int i;
+	int i, n;
 	if (mode) {mode[0]=0;return 0;}
 
-	if (!(Cheat.num_cheats)) return 0;
-	for (i=0;i<Cheat.num_cheats;i++) S9xEnableCheat(i);
+	n = psp_cheat_count();
+	if (!n) return 0;
+	for (i=0;i<n;i++) psp_cheat_enable(i);
 	cheats_modified=1;
 	return 0;
 }
@@ -3385,11 +3361,11 @@ static int menu_enableallcodes(char *mode) {
 static int menu_removeallcodes(char *mode) {
 	if (mode) {mode[0]=0;return 0;}
 
-	if (!(Cheat.num_cheats)) return 0;
+	if (!psp_cheat_count()) return 0;
 	if (!inputBox(s9xTYL_msg[MENU_CHEATS_CONFIRMREMALL]))
 		return 0;
 	cheats_modified=1;
-	S9xDeleteCheats();
+	psp_cheat_delete_all();
 	return 0;
 }
 
@@ -4108,11 +4084,12 @@ int root_menu(void) {
 
 		if (!menu_scrolling) {
 
-			if (Cheat.num_cheats && menu_current_xmb_index == MENU_XMB_CHEATS) {
+			if (psp_cheat_count() && menu_current_xmb_index == MENU_XMB_CHEATS) {
 				//cheats menu, scrolling off => drawcode list
+				int total_cheats = psp_cheat_count();
 				int cheats_cur = cheats_first;
-				cheats_nextpage_available = Cheat.num_cheats - cheats_first > 15;
-				int cheats_dispnum = cheats_nextpage_available ? 15 : Cheat.num_cheats - cheats_first;
+				cheats_nextpage_available = total_cheats - cheats_first > 15;
+				int cheats_dispnum = cheats_nextpage_available ? 15 : total_cheats - cheats_first;
 
 				menu_alertmsg(s9xTYL_msg[MENU_STATUS_GENERIC_NEEDRELOAD]);
 
@@ -4124,11 +4101,13 @@ int root_menu(void) {
 				mh_print(290 + (cheats_prevmsg_len + 4) * 5, 18, s9xTYL_msg[MENU_CHEATS_NEXTPAGE],
 					cheats_nextpage_available ? CHEATS_ACTIVE_COL : CHEATS_DISABLED_COL);
 				for (i = 0; i < cheats_dispnum; i++) {
+					char cname[64];
+					unsigned int caddr;
+					unsigned char cbyte, cenabled;
+					psp_cheat_get(cheats_cur, cname, sizeof(cname), &caddr, &cbyte, &cenabled);
 					sprintf(str_tmp,"%s:%06X -> %02X",
-						Cheat.c[cheats_cur].name,
-						Cheat.c[cheats_cur].address,
-						Cheat.c[cheats_cur].byte);
-					mh_print(290, 28+i*10, str_tmp, Cheat.c[cheats_cur].enabled ? CHEATS_ACTIVE_COL : CHEATS_DISABLED_COL);
+						cname, caddr, cbyte);
+					mh_print(290, 28+i*10, str_tmp, cenabled ? CHEATS_ACTIVE_COL : CHEATS_DISABLED_COL);
 					cheats_cur++;
 				}
 			}
