@@ -27,10 +27,10 @@ void SRTC::update_time() {
   | (memory_cartrtc_read(19) << 24);
   time_t current_time = time(0);
 
-  //sizeof(time_t) is platform-dependent; though rtc[] needs to be platform-agnostic.
+  //sizeof(time_t) is platform-dependent; though memory::cartrtc needs to be platform-agnostic.
   //yet platforms with 32-bit signed time_t will overflow every ~68 years. handle this by
   //accounting for overflow at the cost of 1-bit precision (to catch underflow). this will allow
-  //rtc[] timestamp to remain valid for up to ~34 years from the last update, even if
+  //memory::cartrtc timestamp to remain valid for up to ~34 years from the last update, even if
   //time_t overflows. calculation should be valid regardless of number representation, time_t size,
   //or whether time_t is signed or unsigned.
   time_t diff

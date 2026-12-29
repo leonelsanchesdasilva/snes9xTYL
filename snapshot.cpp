@@ -883,10 +883,10 @@ static int Unfreeze (STREAM stream)
 #endif
 
 	if (Settings.SPC7110)
-		S9xSPC7110PostLoadState();
+		S9xSPC7110PostLoadState(SNAPSHOT_VERSION);
 
 	if (Settings.SRTC)
-		S9xSRTCPostLoadState();
+		S9xSRTCPostLoadState(SNAPSHOT_VERSION);
     //S9xSRTCPostLoadState ();
     if (Settings.SDD1)	S9xSDD1PostLoadState ();
     

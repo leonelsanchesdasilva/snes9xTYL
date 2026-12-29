@@ -71,7 +71,7 @@ extern unsigned char gammatab[10][32];
 #ifndef ZSNES_FX
 #include "fxemu.h"
 #include "fxinst.h"
-extern struct FxInit_s SuperFX;
+#define CHECK_EXEC_SUPERFX() ((Memory.FillRAM[0x3000 + GSU_SFR] & FLG_G) && (Memory.FillRAM[0x3000 + GSU_SCMR] & 0x18) == 0x18)
 #else
 EXTERN_C void S9xSuperFXWriteReg (uint8, uint32);
 EXTERN_C uint8 S9xSuperFXReadReg (uint32);

@@ -342,13 +342,6 @@ extern SnesModel	*Model;
 extern SnesModel	M1SNES;
 extern SnesModel	M2SNES;
 
-//#ifndef __GP32__
-void S9xInitC4 ();
-void S9xSetC4 (uint8 Byte, uint16 Address);
-uint8 S9xGetC4 (uint16 Address);
-void S9xSetC4RAM (uint8 Byte, uint16 Address);
-uint8 S9xGetC4RAM (uint16 Address);
-//#endif
 extern struct SPPU PPU;
 extern struct InternalPPU IPPU;
 struct SPPUPACK{

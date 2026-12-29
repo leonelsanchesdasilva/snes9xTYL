@@ -225,7 +225,7 @@ uint32 __attribute__((aligned(32))) even_high[4][16];
 uint32 __attribute__((aligned(32))) even_low[4][16];
 
 uint8 GetBank = 0;
-uint8 __attribute__((aligned(64))) SRAM[0x20000 + MAX_RTC_INDEX + 16];
+uint8 __attribute__((aligned(64))) SRAM[0x20020];
 
 uint8 BitShifts[8][4] =
 {

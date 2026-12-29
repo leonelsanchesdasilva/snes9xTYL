@@ -48,22 +48,6 @@ Stream * S9xMSU1OpenFile (const char *msu1_ext, bool skip_error)
     return NULL;
 }
 
-void S9xInitSuperFX (void)
-{
-    memset(&SuperFX, 0, sizeof(SuperFX));
-    SuperFX.pvRegisters = Memory.FillRAM + 0x3000;
-    SuperFX.nRamBanks = 2;
-    SuperFX.pvRam = Memory.SRAM;
-    SuperFX.nRomBanks = (2 * 1024 * 1024) / (32 * 1024);
-    SuperFX.pvRom = (uint8 *)Memory.ROM;
-}
-
-void S9xResetSuperFX (void)
-{
-    SuperFX.vFlags = 0;
-    FxReset(&SuperFX);
-}
-
 extern "C" {
 void S9xExit_C (void) { S9xExit(); }
 void S9xReset_C (void) { S9xReset(); }
