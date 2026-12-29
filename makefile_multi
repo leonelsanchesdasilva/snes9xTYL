@@ -138,5 +138,4 @@ $(RELEASE_DIR)/mediaengine.prx:
 
 clean:
 	$(MAKE) -C $(SRC_DIR)/psp/mediaengineprx clean
-	rm -f $(RELEASE_DIR)/mediaengine.prx
-OBJS += $(addprefix $(OUT_DIR)/,$(MEOBJ) $(NETOBJ) $(HOMEHOOKOBJ))
+	rm -rf $(OUT_DIR) $(PSP_EBOOT) $(RELEASE_DIR)/mediaengine.prx
