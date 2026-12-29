@@ -99,16 +99,16 @@ void S9xSetSDD1MemoryMap (uint32 bank, uint32 value)
 	int i;
 
 	for (i = c; i < c + 16; i++)
-	    Map [i + bank] = block;
+	    Memory.Map [i + bank] = block;
     }
 }
 
 void S9xResetSDD1 ()
 {
-    memset (&ROM_GLOBAL [0x4800], 0, 4);
+    memset (&Memory.FillRAM [0x4800], 0, 4);
     for (int i = 0; i < 4; i++)
     {
-	ROM_GLOBAL [0x4804 + i] = i;
+	Memory.FillRAM [0x4804 + i] = i;
 	S9xSetSDD1MemoryMap (i, i);
     }
 }
@@ -116,7 +116,7 @@ void S9xResetSDD1 ()
 void S9xSDD1PostLoadState ()
 {
     for (int i = 0; i < 4; i++)
-	S9xSetSDD1MemoryMap (i, ROM_GLOBAL [0x4804 + i]);
+	S9xSetSDD1MemoryMap (i, Memory.FillRAM [0x4804 + i]);
 }
 
 void S9xSDD1SaveLoggedData ()

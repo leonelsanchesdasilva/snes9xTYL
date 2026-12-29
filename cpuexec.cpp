@@ -1,501 +1,462 @@
-/*
- * Snes9x - Portable Super Nintendo Entertainment System (TM) emulator.
- *
- * (c) Copyright 1996 - 2001 Gary Henderson (gary.henderson@ntlworld.com) and
- *                           Jerremy Koot (jkoot@snes9x.com)
- *
- * Super FX C emulator code 
- * (c) Copyright 1997 - 1999 Ivar (ivar@snes9x.com) and
- *                           Gary Henderson.
- * Super FX     assembler emulator code (c) Copyright 1998 zsKnight and _Demo_.
- *
- * DSP1 emulator code (c) Copyright 1998 Ivar, _Demo_ and Gary Henderson.
- * C4 asm and some C emulation code (c) Copyright 2000 zsKnight and _Demo_.
- * C4 C code (c) Copyright 2001 Gary Henderson (gary.henderson@ntlworld.com).
- *
- * DOS port code contains the works of other authors. See headers in
- * individual files.
- *
- * Snes9x homepage: http://www.snes9x.com
- *
- * Permission to use, copy, modify and distribute Snes9x in both binary and
- * source form, for non-commercial purposes, is hereby granted without fee,
- * providing that this license information and copyright notice appear with
- * all copies and any derived work.
- *
- * This software is provided 'as-is', without any express or implied
- * warranty. In no event shall the authors be held liable for any damages
- * arising from the use of this software.
- *
- * Snes9x is freeware for PERSONAL USE only. Commercial users should
- * seek permission of the copyright holders first. Commercial use includes
- * charging money for Snes9x or software derived from Snes9x.
- *
- * The copyright holders request that bug fixes and improvements to the code
- * should be forwarded to them so everyone can benefit from the modifications
- * in future versions.
- *
- * Super NES and Super Nintendo Entertainment System are trademarks of
- * Nintendo Co., Limited and its subsidiary companies.
- */
+/*****************************************************************************\
+     Snes9x - Portable Super Nintendo Entertainment System (TM) emulator.
+                This file is licensed under the Snes9x License.
+   For further information, consult the LICENSE file in the root directory.
+\*****************************************************************************/
 
 #include "snes9x.h"
 #include "memmap.h"
 #include "cpuops.h"
-#include "ppu.h"
-#include "cpuexec.h"
-#include "debug.h"
-#include "snapshot.h"
-#include "gfx.h"
-#include "missing.h"
-#include "apu.h"
 #include "dma.h"
+#include "apu/apu.h"
 #include "fxemu.h"
-#include "fxinst.h"
-#include "sa1.h"
-
-extern struct SSA1 SA1;
-extern struct FxInit_s SuperFX;
-bool8 finishedFrame = false;
-
+#include "snapshot.h"
+#include "movie.h"
 #ifdef DEBUGGER
-#define IRQ_ACTIVE	CPU.IRQActive && !Settings.DisableIRQ
-#else
-#define IRQ_ACTIVE	CPU.IRQActive
+#include "debug.h"
+#include "missing.h"
 #endif
 
-void (*S9x_Current_HBlank_Event)();
-void (*S9x_Current_Main_Loop_cpuexec)();
-void (*S9x_Current_HBLANK_END_EVENT)();
-
-// Doing the HBlank check before Adding MemSpeed seems to improve performance
-// Optimizations based on snes9x 3DS
-//
-void S9xMainLoop_SA1_APU (void) {
-	do{//for (;;) {
-		UPDATE_APU_COUNTER();
-	
-	#ifdef CPU_SHUTDOWN
-		CPU.PCAtOpcodeStart = CPU.PC;
-	#endif
-			
-		if (CPU.Cycles >= CPU.NextEvent){
-	#ifdef CPU_SHUTDOWN
-			CPU.WaitCounter++;
-	#endif
-			(*S9x_Current_HBlank_Event)();
-			
-			if (finishedFrame) return;
-		}
-		
-		CPU.Cycles += CPU.MemSpeed;
-		(*ICPU.S9xOpcodes [*CPU.PC++].S9xOpcode)();
-		
-		if (SA1.Executing)
-		{
-			if (SA1.Flags & IRQ_PENDING_FLAG) S9xSA1CheckIRQ();
-			(*SA1.S9xOpcodes [*SA1.PC++].S9xOpcode) ();
-			(*SA1.S9xOpcodes [*SA1.PC++].S9xOpcode) ();
-			(*SA1.S9xOpcodes [*SA1.PC++].S9xOpcode) ();
-		}
-	
-		if (CPU.Flags) {
-			if (CPU.Flags & NMI_FLAG)
-				if (--CPU.NMICycleCount == 0){
-					CPU.Flags &= ~NMI_FLAG;
-					S9xOpcode_NMI ();
-				}
-			if (CPU.Flags & IRQ_PENDING_FLAG){
-				if (CPU.IRQCycleCount == 0){
-					if (!CheckFlag (IRQ))
-						S9xOpcode_IRQ ();
-				}
-				else
-					CPU.IRQCycleCount--;
-			}
-			if (CPU.Flags & SCAN_KEYS_FLAG) return;
-		}
-	}while(1);
-}
-
-void S9xMainLoop_NoSA1_APU (void) {
-	do{//for (;;) {
-		UPDATE_APU_COUNTER();
-	
-	#ifdef CPU_SHUTDOWN
-		CPU.PCAtOpcodeStart = CPU.PC;
-	#endif
-	
-		if (CPU.Cycles >= CPU.NextEvent){
-	#ifdef CPU_SHUTDOWN
-			CPU.WaitCounter++;
-	#endif
-			(*S9x_Current_HBlank_Event)();
-			
-			if (finishedFrame) return;
-		}
-		
-		CPU.Cycles += CPU.MemSpeed;
-		(*ICPU.S9xOpcodes [*CPU.PC++].S9xOpcode)();
-	
-		if (CPU.Flags) {
-			if (CPU.Flags & NMI_FLAG)
-				if (--CPU.NMICycleCount == 0){
-					CPU.Flags &= ~NMI_FLAG;
-					S9xOpcode_NMI ();
-				}
-			if (CPU.Flags & IRQ_PENDING_FLAG){
-				if (CPU.IRQCycleCount == 0){
-					if (!CheckFlag (IRQ))
-						S9xOpcode_IRQ ();
-				}
-				else
-					CPU.IRQCycleCount--;
-			}
-			if (CPU.Flags & SCAN_KEYS_FLAG) return;
-		}
-	}while(1);
-}
+static inline void S9xReschedule (void);
 
 void S9xMainLoop (void)
 {
-	//START_PROFILE_FUNC (S9xMainLoop);
-	
-	do{
-		// This is a modification inspired on CATSFC.
-		// The emulator executes the Main Loop selected on init_snes_rom
-		// This avoids the constant Settings.SA1 and Settings.APUEnabled checks on S9xMainLoop.
-		//
-		(*S9x_Current_Main_Loop_cpuexec)();
-		
-		
-#ifndef ME_SOUND	
-		if (cpu_glob_cycles>=0x00000000)
-				APU_EXECUTE2 ();
-#endif	
-		Registers.PCw = CPU.PC - CPU.PCBase;
-
-		if (!finishedFrame)
-        {
-			S9xPackStatus ();
-			if (CPU.Flags & SCAN_KEYS_FLAG) {
-				//FINISH_PROFILE_FUNC (S9xMainLoop);
-				S9xSyncSpeed ();
-				CPU.Flags &= ~SCAN_KEYS_FLAG;
-			}
-		}
-        else
-        {
-            finishedFrame = false;
-            break;
-        }
-    }while(!finishedFrame);
-}
-
-void S9xSetIRQ (uint32 source)
-{
-  CPU.IRQActive |= source;
-  CPU.Flags |= IRQ_PENDING_FLAG;
-// For most games, IRQCycleCount should be set to 3.
-// But for Mighty Morphin Power Rangers Fighting Edition, we must set to 0.
-//
-  CPU.IRQCycleCount = SNESGameFixes.IRQCycleCount;
- /* if (CPU.WaitingForInterrupt)
-    {
-    // Force IRQ to trigger immediately after WAI - 
-    // Final Fantasy Mystic Quest crashes without this.
-      CPU.IRQCycleCount = 0;
-	  
-	//Since the order of execution in the MainLoop has been shifted, 
-	//we can't do a CPU.PC++ here. Otherwise FF Mystic Quest will crash.
-	//
-      CPU.WaitingForInterrupt = FALSE;
-      CPU.PC++;
-    }*/
-}
-
-void S9xClearIRQ (uint32 source)
-{
-  CLEAR_IRQ_SOURCE (source);
-}
-
-void S9xDoHBlankProcessing_HBLANK_START_EVENT ()
-{
-	//START_PROFILE_FUNC (S9xDoHBlankProcessing);
-  if (IPPU.HDMA && CPU.V_Counter <= PPUPack.PPU.ScreenHeight) IPPU.HDMA = S9xDoHDMA (IPPU.HDMA);
-  S9xReschedule ();
-  //FINISH_PROFILE_FUNC (S9xDoHBlankProcessing); 
-}
-
-static void S9xDoHBlankProcessing_HBLANK_END_EVENT_2();
-
-void S9xDoHBlankProcessing_HBLANK_END_EVENT_SFX ()
-{
-	if (!SuperFX.oneLineDone && CHECK_EXEC_SUPERFX())
-		S9xSuperFXExec();
-	SuperFX.oneLineDone = false;
-	
-	static const int addr[] = { 0x2c, 0x2d, 0x2e, 0x2f, 0x30, 0x31 };
-	uint sizeAddr = sizeof(addr) / sizeof(int);
-	
-	for (uint i = 0; i < sizeAddr; i++)
-	{
-		int a = addr[i];
-		if (IPPU.DeferredRegisterWrite[a] != 0xff00 &&
-			IPPU.DeferredRegisterWrite[a] != ROM_GLOBAL[a + 0x2100])
-		{
-			//DEBUG_FLUSH_REDRAW(a + 0x2100, IPPU.DeferredRegisterWrite[a]);
-			FLUSH_REDRAW();
-			ROM_GLOBAL[a + 0x2100] = IPPU.DeferredRegisterWrite[a];
-		}
-		IPPU.DeferredRegisterWrite[a] = 0xff00;
+	#define CHECK_FOR_IRQ_CHANGE() \
+	if (Timings.IRQFlagChanging) \
+	{ \
+		if (Timings.IRQFlagChanging & IRQ_TRIGGER_NMI) \
+		{ \
+			CPU.NMIPending = TRUE; \
+			Timings.NMITriggerPos = CPU.Cycles + 6; \
+		} \
+		if (Timings.IRQFlagChanging & IRQ_CLEAR_FLAG) \
+			ClearIRQ(); \
+		else if (Timings.IRQFlagChanging & IRQ_SET_FLAG) \
+			SetIRQ(); \
+		Timings.IRQFlagChanging = IRQ_NONE; \
 	}
-	
-	S9xDoHBlankProcessing_HBLANK_END_EVENT_2();
-}
 
-void S9xDoHBlankProcessing_HBLANK_END_EVENT_SA1()
-{
-	static const int addr[] = { 0x2c, 0x2d, 0x2e, 0x2f, 0x30, 0x31 };
-	uint sizeAddr = sizeof(addr) / sizeof(int);
-	
-	for (uint i = 0; i < sizeAddr; i++)
+	if (CPU.Flags & SCAN_KEYS_FLAG)
 	{
-		int a = addr[i];
-		if (IPPU.DeferredRegisterWrite[a] != 0xff00 &&
-			IPPU.DeferredRegisterWrite[a] != ROM_GLOBAL[a + 0x2100])
-		{
-			//DEBUG_FLUSH_REDRAW(a + 0x2100, IPPU.DeferredRegisterWrite[a]);
-			FLUSH_REDRAW();
-			ROM_GLOBAL[a + 0x2100] = IPPU.DeferredRegisterWrite[a];
-		}
-		IPPU.DeferredRegisterWrite[a] = 0xff00;
+		CPU.Flags &= ~SCAN_KEYS_FLAG;
+		S9xMovieUpdate();
 	}
-	
-	S9xDoHBlankProcessing_HBLANK_END_EVENT_2();
-}
 
-void S9xDoHBlankProcessing_HBLANK_END_EVENT ()
-{
-	//START_PROFILE_FUNC (S9xDoHBlankProcessing);			
-	//if (Settings.SuperFX) S9xSuperFXExec ();
-
-	// Based on snes9x 3DS
-	// Optimization for a small number of PPU registers,
-	// we will trigger the FLUSH_REDRAW here instead of
-	// us doing it when the register values change. This is
-	// because some games like FF3 and Ace o Nerae changes
-	// the registers multiple times in the same scanline,
-	// even though the end value is the same by the end of
-	// the scanline. But because they modify the registers,
-	// the rendering is forced to do a FLUSH_REDRAW.
-	//
-	// In this optimization, we simply defer the FLUSH_REDRAW
-	// until this point here and only when we determine that 
-	// at least one of the registers have changed from the
-	// value in the previous scanline.
-	//
-	static const int addr[] = { 0x2c, 0x2d, 0x2e, 0x2f, 0x30, 0x31 };
-	uint sizeAddr = sizeof(addr) / sizeof(int);
-	
-	if (SNESGameFixes.AceONeraeHack)
+	for (;;)
 	{
-		for (uint i = 0; i < sizeAddr; i++)
+		if (CPU.NMIPending)
 		{
-			int a = addr[i];
-			if (IPPU.DeferredRegisterWrite[a] != 0xff00 &&
-				IPPU.DeferredRegisterWrite[a] != ROM_GLOBAL[a + 0x2100])
+			#ifdef DEBUGGER
+			if (Settings.TraceHCEvent)
+			    S9xTraceFormattedMessage ("Comparing %d to %d\n", Timings.NMITriggerPos, CPU.Cycles);
+			#endif
+			if (Timings.NMITriggerPos <= CPU.Cycles)
 			{
-				if (a == 0x31 &&
-					ROM_GLOBAL[0x2126] == 0xFF && ROM_GLOBAL[0x2127] == 0x00 &&
-					ROM_GLOBAL[0x2128] == 0xFF && ROM_GLOBAL[0x2129] == 0x00)
+				CPU.NMIPending = FALSE;
+				Timings.NMITriggerPos = 0xffff;
+				if (CPU.WaitingForInterrupt)
 				{
-					ROM_GLOBAL[a + 0x2100] = IPPU.DeferredRegisterWrite[a];
-					continue;
+					CPU.WaitingForInterrupt = FALSE;
+					Registers.PCw++;
+					CPU.Cycles += TWO_CYCLES + ONE_DOT_CYCLE / 2;
+					while (CPU.Cycles >= CPU.NextEvent)
+						S9xDoHEventProcessing();
 				}
-				//DEBUG_FLUSH_REDRAW(a + 0x2100, IPPU.DeferredRegisterWrite[a]);
-				FLUSH_REDRAW();
-				ROM_GLOBAL[a + 0x2100] = IPPU.DeferredRegisterWrite[a];
+
+				CHECK_FOR_IRQ_CHANGE();
+				S9xOpcode_NMI();
 			}
-			IPPU.DeferredRegisterWrite[a] = 0xff00;
 		}
-	}
-	else
-	{
-		for (uint i = 0; i < sizeAddr; i++)
+
+		if (CPU.Cycles >= Timings.NextIRQTimer && CPU.V_Counter < Timings.V_Max)
 		{
-			int a = addr[i];
-			if (IPPU.DeferredRegisterWrite[a] != 0xff00 &&
-				IPPU.DeferredRegisterWrite[a] != ROM_GLOBAL[a + 0x2100])
+			#ifdef DEBUGGER
+			S9xTraceMessage ("Timer triggered\n");
+			#endif
+
+			S9xUpdateIRQPositions(false);
+			CPU.IRQLine = TRUE;
+		}
+
+		if (CPU.IRQLine || CPU.IRQExternal)
+		{
+			if (CPU.WaitingForInterrupt)
 			{
-				//DEBUG_FLUSH_REDRAW(a + 0x2100, IPPU.DeferredRegisterWrite[a]);
-				FLUSH_REDRAW();
-				ROM_GLOBAL[a + 0x2100] = IPPU.DeferredRegisterWrite[a];
+				CPU.WaitingForInterrupt = FALSE;
+				CPU.Cycles += ONE_DOT_CYCLE;
+				Registers.PCw++;
+				CPU.Cycles += TWO_CYCLES + ONE_DOT_CYCLE / 2;
+				while (CPU.Cycles >= CPU.NextEvent)
+					S9xDoHEventProcessing();
 			}
-			IPPU.DeferredRegisterWrite[a] = 0xff00;
+
+			if (!CheckFlag(IRQ))
+			{
+				/* The flag pushed onto the stack is the new value */
+				CHECK_FOR_IRQ_CHANGE();
+				S9xOpcode_IRQ();
+			}
 		}
+
+		/* Change IRQ flag for instructions that set it only on last cycle */
+		CHECK_FOR_IRQ_CHANGE();
+
+	#ifdef DEBUGGER
+		if ((CPU.Flags & BREAK_FLAG) && !(CPU.Flags & SINGLE_STEP_FLAG))
+		{
+			for (int Break = 0; Break != 6; Break++)
+			{
+				if (S9xBreakpoint[Break].Enabled &&
+					S9xBreakpoint[Break].Bank == Registers.PB &&
+					S9xBreakpoint[Break].Address == Registers.PCw)
+				{
+					if (S9xBreakpoint[Break].Enabled == 2)
+						S9xBreakpoint[Break].Enabled = TRUE;
+					else
+						CPU.Flags |= DEBUG_MODE_FLAG;
+				}
+			}
+		}
+
+		if (CPU.Flags & DEBUG_MODE_FLAG)
+			break;
+
+		if (CPU.Flags & TRACE_FLAG)
+			S9xTrace();
+
+		if (CPU.Flags & SINGLE_STEP_FLAG)
+		{
+			CPU.Flags &= ~SINGLE_STEP_FLAG;
+			CPU.Flags |= DEBUG_MODE_FLAG;
+		}
+	#endif
+
+		if (CPU.Flags & SCAN_KEYS_FLAG)
+		{
+			break;
+		}
+		if (CPU.WaitingForInterrupt)
+		{
+			CPU.Cycles += ONE_CYCLE;
+			while (CPU.Cycles >= CPU.NextEvent)
+				S9xDoHEventProcessing();
+		}
+		else
+		{
+			uint8				Op;
+			struct	SOpcodes	*Opcodes;
+
+			if (CPU.PCBase)
+			{
+				Op = CPU.PCBase[Registers.PCw];
+				CPU.Cycles += CPU.MemSpeed;
+				Opcodes = ICPU.S9xOpcodes;
+
+				if (CPU.Cycles > 1000000)
+				{
+					Settings.StopEmulation = true;
+					CPU.Flags |= HALTED_FLAG;
+					S9xMessage(S9X_FATAL_ERROR, 0, "CPU is deadlocked");
+					return;
+				}
+			}
+			else
+			{
+				Op = S9xGetByte(Registers.PBPC);
+				OpenBus = Op;
+				Opcodes = S9xOpcodesSlow;
+			}
+
+			if ((Registers.PCw & MEMMAP_MASK) + ICPU.S9xOpLengths[Op] >= MEMMAP_BLOCK_SIZE)
+			{
+				uint8	*oldPCBase = CPU.PCBase;
+
+				CPU.PCBase = S9xGetBasePointer(ICPU.ShiftedPB + ((uint16) (Registers.PCw + 4)));
+				if (oldPCBase != CPU.PCBase || (Registers.PCw & ~MEMMAP_MASK) == (0xffff & ~MEMMAP_MASK))
+					Opcodes = S9xOpcodesSlow;
+			}
+
+			Registers.PCw++;
+			(*Opcodes[Op].S9xOpcode)();
+		}
+
+		if (Settings.SA1 && CPU.V_Counter < Timings.V_Max)
+			S9xSA1MainLoop();
 	}
-	
-	S9xDoHBlankProcessing_HBLANK_END_EVENT_2();
+
+	S9xPackStatus();
 }
 
-static void S9xDoHBlankProcessing_HBLANK_END_EVENT_2()
+static inline void S9xReschedule (void)
 {
-	cpu_glob_cycles += CPU.Cycles-old_cpu_cycles;		
-	CPU.Cycles -= Settings.H_Max;	
-	old_cpu_cycles=CPU.Cycles;
-	
-#ifdef FAST_IAPU_APUEXECUTING_CHECK
-	if (IAPU_APUExecuting_Main==false || APUExecuting_Main_Counter==0)
-		IAPU_APUExecuting_Main = IAPU_APUExecuting;
-	if (IAPU_APUExecuting_Main){
-		apu_glob_cycles_Main=cpu_glob_cycles;
-		if (cpu_glob_cycles>=0x00700000) {
-			APU_EXECUTE2();
-		}
+	switch (CPU.WhichEvent)
+	{
+		case HC_HBLANK_START_EVENT:
+			CPU.WhichEvent = HC_HDMA_START_EVENT;
+			CPU.NextEvent  = Timings.HDMAStart;
+			break;
+
+		case HC_HDMA_START_EVENT:
+			CPU.WhichEvent = HC_HCOUNTER_MAX_EVENT;
+			CPU.NextEvent  = Timings.H_Max;
+			break;
+
+		case HC_HCOUNTER_MAX_EVENT:
+			CPU.WhichEvent = HC_HDMA_INIT_EVENT;
+			CPU.NextEvent  = Timings.HDMAInit;
+			break;
+
+		case HC_HDMA_INIT_EVENT:
+			CPU.WhichEvent = HC_RENDER_EVENT;
+			CPU.NextEvent  = Timings.RenderPos;
+			break;
+
+		case HC_RENDER_EVENT:
+			CPU.WhichEvent = HC_WRAM_REFRESH_EVENT;
+			CPU.NextEvent  = Timings.WRAMRefreshPos;
+			break;
+
+		case HC_WRAM_REFRESH_EVENT:
+			CPU.WhichEvent = HC_HBLANK_START_EVENT;
+			CPU.NextEvent  = Timings.HBlankStart;
+			break;
 	}
-	else {
-  		apu_glob_cycles=apu_glob_cycles_Main=0;
-  		Uncache_APU_Cycles = 0;
-	}
-	if (APUExecuting_Main_Counter==0){
-		FLUSH_APU();
-	}
-#else
-  //(IAPUuncached.NextAPUTimerPos) -= (Settings.H_Max * 10000L);      
-  if (  (IAPU_APUExecuting_Main)) {
-  	//(APUPack.APU.Cycles) -= Settings.H_Max;
-		apu_glob_cycles=cpu_glob_cycles;
-#ifdef ME_SOUND		
-		if (cpu_glob_cycles>=0x00700000)
-			APU_EXECUTE2 ();
-#endif		
-  }
-  else {
-  	//(APUPack.APU.Cycles) = 0;
-  	apu_glob_cycles=0;
-  	Uncache_APU_Cycles = 0;
-  }
-#endif
-  
-  CPU.NextEvent = -1;
-// not use
-//  ICPU.Scanline++;
+}
 
-  if (++CPU.V_Counter > (Settings.PAL ? SNES_MAX_PAL_VCOUNTER : SNES_MAX_NTSC_VCOUNTER)) {
-  	//PPUPack.PPU.OAMAddr = PPUPack.PPU.SavedOAMAddr;
-    //PPUPack.PPU.OAMFlip = 0;            
-    CPU.V_Counter = 0;
-    ROM_GLOBAL[0x213F]^=0x80;
-    CPU.NMIActive = FALSE;
-    //ICPU.Frame++;
-    PPUPack.PPU.HVBeamCounterLatched = 0;
-    CPU.Flags |= SCAN_KEYS_FLAG;
-    S9xStartHDMA ();
-  }
-
-  if (PPUPack.PPU.VTimerEnabled && !PPUPack.PPU.HTimerEnabled && CPU.V_Counter == PPUPack.PPU.IRQVBeamPos) S9xSetIRQ (PPU_V_BEAM_IRQ_SOURCE);
-#if (1)
-//  pEvent->apu_event1[pEvent->apu_event1_cpt2 & 0xFFFF]=(os9x_apu_ratio != 256) ? cpu_glob_cycles * os9x_apu_ratio / 256: cpu_glob_cycles;
-//  pEvent->apu_event1_cpt2++;
-  uint32 EventVal = (os9x_apu_ratio != 256) ? cpu_glob_cycles * os9x_apu_ratio / 256: cpu_glob_cycles;
-  if (CPU.V_Counter & 1) {
-    EventVal |= 0x80000000;
-  }
-#ifdef ME_SOUND
-  int pos=apu_event1_cpt2_main++;
-  apu_event1[pos & APU_EVENT_MASK] = EventVal;
-  apu_event1_cpt2=apu_event1_cpt2_main;
-#else
-  int pos=apu_event1_cpt2;
-  apu_event1[pos & APU_EVENT_MASK] = EventVal;
-  apu_event1_cpt2=pos+1;
-#endif
-
-  //APU_EXECUTE2 ();
-    
-#else
-	if (CPU.V_Counter & 1) {		
-		apu_event2[(apu_event2_cpt2)&0xFFFF]=cpu_glob_cycles * os9x_apu_ratio / 256;  
-		(apu_event2_cpt2)++;
-	}	  
-#endif
-
-  if (CPU.V_Counter == FIRST_VISIBLE_LINE)
-    {
-      ROM_GLOBAL[0x4210] = 0;
-      CPU.Flags &= ~NMI_FLAG;
-      S9xStartScreenRefresh ();
-    }
-  if (CPU.V_Counter >= FIRST_VISIBLE_LINE &&
-      CPU.V_Counter < PPUPack.PPU.ScreenHeight + FIRST_VISIBLE_LINE)
-    {
-      RenderLine (CPU.V_Counter - FIRST_VISIBLE_LINE);
-      S9xReschedule ();                  
-  		//FINISH_PROFILE_FUNC (S9xDoHBlankProcessing); 
-  		return;
-    }
-
-  if (CPU.V_Counter == PPUPack.PPU.ScreenHeight + FIRST_VISIBLE_LINE)
-    {
-      // Start of V-blank
-      S9xEndScreenRefresh ();
-      //PPUPack.PPU.FirstSprite = 0;
-      IPPU.HDMA = 0;
-      // Bits 7 and 6 of $4212 are computed when read in S9xGetPPUPack.PPU.
+void S9xDoHEventProcessing (void)
+{
 #ifdef DEBUGGER
-	  missing.dma_this_frame = 0;
+	static char	eventname[7][32] =
+	{
+		"",
+		"HC_HBLANK_START_EVENT",
+		"HC_HDMA_START_EVENT  ",
+		"HC_HCOUNTER_MAX_EVENT",
+		"HC_HDMA_INIT_EVENT   ",
+		"HC_RENDER_EVENT      ",
+		"HC_WRAM_REFRESH_EVENT"
+	};
 #endif
-	  IPPU.MaxBrightness = PPUPack.PPU.Brightness;
-      PPUPack.PPU.ForcedBlanking = (ROM_GLOBAL[0x2100] >> 7) & 1;
-      
-      if(!PPUPack.PPU.ForcedBlanking){
-				PPUPack.PPU.OAMAddr = PPUPack.PPU.SavedOAMAddr;			
-				uint8 tmp = 0;
-				if(PPUPack.PPU.OAMPriorityRotation)
-					tmp = (PPUPack.PPU.OAMAddr&0xFE)>>1;
-				if((PPUPack.PPU.OAMFlip&1) || PPUPack.PPU.FirstSprite!=tmp){
-					PPUPack.PPU.FirstSprite=tmp;
-					IPPU.OBJChanged=TRUE;
-				}			
-				PPUPack.PPU.OAMFlip = 0;
+
+#ifdef DEBUGGER
+	if (Settings.TraceHCEvent)
+		S9xTraceFormattedMessage("--- HC event processing  (%s)  expected HC:%04d  executed HC:%04d VC:%04d",
+			eventname[CPU.WhichEvent], CPU.NextEvent, CPU.Cycles, CPU.V_Counter);
+#endif
+
+	switch (CPU.WhichEvent)
+	{
+		case HC_HBLANK_START_EVENT:
+			S9xReschedule();
+			break;
+
+		case HC_HDMA_START_EVENT:
+			S9xReschedule();
+
+			if (PPU.HDMA && CPU.V_Counter <= PPU.ScreenHeight)
+			{
+			#ifdef DEBUGGER
+				S9xTraceFormattedMessage("*** HDMA Transfer HC:%04d, Channel:%02x", CPU.Cycles, PPU.HDMA);
+			#endif
+				PPU.HDMA = S9xDoHDMA(PPU.HDMA);
 			}
 
-      ROM_GLOBAL[0x4210] = 0x80;
-      if (ROM_GLOBAL[0x4200] & 0x80) {
-	  		CPU.NMIActive = TRUE;
-	  		CPU.Flags |= NMI_FLAG;
-	  		CPU.NMICycleCount = CPU.NMITriggerPoint;
+			break;
+
+		case HC_HCOUNTER_MAX_EVENT:
+			if (CPU.V_Counter < Timings.V_Max)
+			{
+				if (Settings.SuperFX)
+				{
+					if (!SuperFX.oneLineDone)
+						S9xSuperFXExec();
+					SuperFX.oneLineDone = FALSE;
+				}
+
+				S9xAPUEndScanline();
+				CPU.Cycles -= Timings.H_Max;
+				if (Timings.NMITriggerPos != 0xffff)
+					Timings.NMITriggerPos -= Timings.H_Max;
+				if (Timings.NextIRQTimer != 0x0fffffff)
+					Timings.NextIRQTimer -= Timings.H_Max;
+				S9xAPUSetReferenceTime(CPU.Cycles);
+
+				PPU.CentreXLatched = false;
+				PPU.CentreYLatched = false;
+				PPU.M7HOFSLatched = false;
+				PPU.M7VOFSLatched = false;
+
+				if (Settings.SA1)
+					SA1.Cycles -= Timings.H_Max * 3;
+			}
+			else
+			{
+				CPU.Cycles -= Timings.H_Max;
 			}
 
-			S9xReschedule ();
-  		//FINISH_PROFILE_FUNC (S9xDoHBlankProcessing); 
-  		return;
-    }
+			CPU.V_Counter++;
 
-  if (CPU.V_Counter == PPUPack.PPU.ScreenHeight + 3)
-    S9xUpdateJoypads ();
+			// V ranges from 0 to Timings.V_Max - 1. On overclock, we go past that.
+			if (CPU.V_Counter >= Timings.V_Max +
+				(Settings.OverclockMode == 4 ? Settings.OverclockExtraScanlines : 0))
+			{
+				CPU.V_Counter = 0;
 
-  S9xReschedule ();
-  //FINISH_PROFILE_FUNC (S9xDoHBlankProcessing); 
-}
+				// From byuu:
+				// [NTSC]
+				// interlace mode has 525 scanlines: 263 on the even frame, and 262 on the odd.
+				// non-interlace mode has 524 scanlines: 262 scanlines on both even and odd frames.
+				// [PAL] <PAL info is unverified on hardware>
+				// interlace mode has 625 scanlines: 313 on the even frame, and 312 on the odd.
+				// non-interlace mode has 624 scanlines: 312 scanlines on both even and odd frames.
+				if (IPPU.Interlace && S9xInterlaceField())
+					Timings.V_Max = Timings.V_Max_Master + 1;	// 263 (NTSC), 313?(PAL)
+				else
+					Timings.V_Max = Timings.V_Max_Master;		// 262 (NTSC), 312?(PAL)
 
-void S9xDoHBlankProcessing_HTIMER_BEFORE_EVENT ()
-{
-	//START_PROFILE_FUNC (S9xDoHBlankProcessing);
-  if (PPUPack.PPU.HTimerEnabled && (!PPUPack.PPU.VTimerEnabled || CPU.V_Counter == PPUPack.PPU.IRQVBeamPos)){
-    S9xSetIRQ (PPU_H_BEAM_IRQ_SOURCE);
-  }
-  S9xReschedule ();
-  //FINISH_PROFILE_FUNC (S9xDoHBlankProcessing); 
-}
+				Memory.FillRAM[0x213F] ^= 0x80;
+				PPU.RangeTimeOver = 0;
 
-void S9xDoHBlankProcessing_HTIMER_AFTER_EVENT ()
-{
-	//START_PROFILE_FUNC (S9xDoHBlankProcessing);
-  if (PPUPack.PPU.HTimerEnabled && (!PPUPack.PPU.VTimerEnabled || CPU.V_Counter == PPUPack.PPU.IRQVBeamPos)) {
-    S9xSetIRQ (PPU_H_BEAM_IRQ_SOURCE);
-  }
-  S9xReschedule ();
-  //FINISH_PROFILE_FUNC (S9xDoHBlankProcessing); 
+				// FIXME: reading $4210 will wait 2 cycles, then perform reading, then wait 4 more cycles.
+				Memory.FillRAM[0x4210] = Model->_5A22;
+
+				ICPU.Frame++;
+				PPU.HVBeamCounterLatched = 0;
+			}
+
+			// From byuu:
+			// In non-interlace mode, there are 341 dots per scanline, and 262 scanlines per frame.
+			// On odd frames, scanline 240 is one dot short.
+			// In interlace mode, there are always 341 dots per scanline. Even frames have 263 scanlines,
+			// and odd frames have 262 scanlines.
+			// Interlace mode scanline 240 on odd frames is not missing a dot.
+			if (CPU.V_Counter == 240 && !IPPU.Interlace && S9xInterlaceField())	// V=240
+				Timings.H_Max = Timings.H_Max_Master - ONE_DOT_CYCLE;	// HC=1360
+			else
+				Timings.H_Max = Timings.H_Max_Master;					// HC=1364
+
+			if (Model->_5A22 == 2)
+			{
+				if (CPU.V_Counter != 240 || IPPU.Interlace || !S9xInterlaceField())	// V=240
+				{
+					if (Timings.WRAMRefreshPos == SNES_WRAM_REFRESH_HC_v2 - ONE_DOT_CYCLE)	// HC=534
+						Timings.WRAMRefreshPos = SNES_WRAM_REFRESH_HC_v2;					// HC=538
+					else
+						Timings.WRAMRefreshPos = SNES_WRAM_REFRESH_HC_v2 - ONE_DOT_CYCLE;	// HC=534
+				}
+			}
+			else
+				Timings.WRAMRefreshPos = SNES_WRAM_REFRESH_HC_v1;
+
+			if (CPU.V_Counter == PPU.ScreenHeight + FIRST_VISIBLE_LINE)	// VBlank starts from V=225(240).
+			{
+				S9xEndScreenRefresh();
+				#ifdef DEBUGGER
+					if (!(CPU.Flags & FRAME_ADVANCE_FLAG))
+				#endif
+				{
+					S9xSyncSpeed();
+				}
+
+				CPU.Flags |= SCAN_KEYS_FLAG;
+
+				PPU.HDMA = 0;
+				// Bits 7 and 6 of $4212 are computed when read in S9xGetPPU.
+			#ifdef DEBUGGER
+				missing.dma_this_frame = 0;
+			#endif
+				IPPU.MaxBrightness = PPU.Brightness;
+				PPU.ForcedBlanking = (Memory.FillRAM[0x2100] >> 7) & 1;
+
+				if (!PPU.ForcedBlanking)
+				{
+					PPU.OAMAddr = PPU.SavedOAMAddr;
+
+					uint8	tmp = 0;
+
+					if (PPU.OAMPriorityRotation)
+						tmp = (PPU.OAMAddr & 0xFE) >> 1;
+					if ((PPU.OAMFlip & 1) || PPU.FirstSprite != tmp)
+					{
+						PPU.FirstSprite = tmp;
+						IPPU.OBJChanged = TRUE;
+					}
+
+					PPU.OAMFlip = 0;
+				}
+
+				// FIXME: writing to $4210 will wait 6 cycles.
+				Memory.FillRAM[0x4210] = 0x80 | Model->_5A22;
+				if (Memory.FillRAM[0x4200] & 0x80)
+				{
+#ifdef DEBUGGER
+					if (Settings.TraceHCEvent)
+					    S9xTraceFormattedMessage ("NMI Scheduled for next scanline.");
+#endif
+					// FIXME: triggered at HC=6, checked just before the final CPU cycle,
+					// then, when to call S9xOpcode_NMI()?
+					CPU.NMIPending = TRUE;
+					Timings.NMITriggerPos = 6 + 6;
+				}
+
+			}
+
+			if (CPU.V_Counter == PPU.ScreenHeight + 3)	// FIXME: not true
+			{
+				if (Memory.FillRAM[0x4200] & 1)
+					S9xDoAutoJoypad();
+			}
+
+			if (CPU.V_Counter == FIRST_VISIBLE_LINE)	// V=1
+				S9xStartScreenRefresh();
+
+
+
+			S9xReschedule();
+
+			break;
+
+		case HC_HDMA_INIT_EVENT:
+			S9xReschedule();
+
+			if (CPU.V_Counter == 0)
+			{
+			#ifdef DEBUGGER
+				S9xTraceFormattedMessage("*** HDMA Init     HC:%04d, Channel:%02x", CPU.Cycles, PPU.HDMA);
+			#endif
+				S9xStartHDMA();
+			}
+
+			break;
+
+		case HC_RENDER_EVENT:
+			if (CPU.V_Counter >= FIRST_VISIBLE_LINE && CPU.V_Counter <= PPU.ScreenHeight)
+				RenderLine((uint8) (CPU.V_Counter - FIRST_VISIBLE_LINE));
+
+			S9xReschedule();
+
+			break;
+
+		case HC_WRAM_REFRESH_EVENT:
+		#ifdef DEBUGGER
+			S9xTraceFormattedMessage("*** WRAM Refresh  HC:%04d", CPU.Cycles);
+		#endif
+
+			CPU.Cycles += SNES_WRAM_REFRESH_CYCLES;
+
+			S9xReschedule();
+
+			break;
+
+		default:
+			S9xMessage(S9X_FATAL_ERROR, 0, "Invalid H-event state.\n");
+			abort();
+			break;
+	}
+
+#ifdef DEBUGGER
+	if (Settings.TraceHCEvent)
+		S9xTraceFormattedMessage("--- HC event rescheduled (%s)  expected HC:%04d  current  HC:%04d",
+			eventname[CPU.WhichEvent], CPU.NextEvent, CPU.Cycles);
+#endif
 }

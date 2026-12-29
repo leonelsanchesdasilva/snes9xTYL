@@ -195,6 +195,7 @@ typedef struct SCheatData
 {
 	struct SCheat c[MAX_CHEATS];
 	uint32	num_cheats;
+	bool8	enabled;
 	uint8	CWRAM[0x20000];
 	uint8	CSRAM[0x10000];
 	uint8	CIRAM[0x2000];

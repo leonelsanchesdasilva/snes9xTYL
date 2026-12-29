@@ -148,8 +148,11 @@
 #include <string.h>
 #include <stdio.h>
 
+#define ROM_GLOBAL Memory.FillRAM
+#define S9xSetIRQ(x) (CPU.IRQExternal = TRUE)
+
 /* The FxChip Emulator's internal variables */
-struct FxRegs_s GSU = FxRegs_s_null;
+extern struct FxRegs_s GSU;
 extern struct FxInit_s SuperFX;
 
 uint32 (**fx_ppfFunctionTable)(uint32) = 0;

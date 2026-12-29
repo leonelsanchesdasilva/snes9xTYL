@@ -1,248 +1,169 @@
-/*
- * Snes9x - Portable Super Nintendo Entertainment System (TM) emulator.
- *
- * (c) Copyright 1996 - 2001 Gary Henderson (gary.henderson@ntlworld.com) and
- *                           Jerremy Koot (jkoot@snes9x.com)
- *
- * Super FX C emulator code 
- * (c) Copyright 1997 - 1999 Ivar (ivar@snes9x.com) and
- *                           Gary Henderson.
- * Super FX assembler emulator code (c) Copyright 1998 zsKnight and _Demo_.
- *
- * DSP1 emulator code (c) Copyright 1998 Ivar, _Demo_ and Gary Henderson.
- * C4 asm and some C emulation code (c) Copyright 2000 zsKnight and _Demo_.
- * C4 C code (c) Copyright 2001 Gary Henderson (gary.henderson@ntlworld.com).
- *
- * DOS port code contains the works of other authors. See headers in
- * individual files.
- *
- * Snes9x homepage: http://www.snes9x.com
- *
- * Permission to use, copy, modify and distribute Snes9x in both binary and
- * source form, for non-commercial purposes, is hereby granted without fee,
- * providing that this license information and copyright notice appear with
- * all copies and any derived work.
- *
- * This software is provided 'as-is', without any express or implied
- * warranty. In no event shall the authors be held liable for any damages
- * arising from the use of this software.
- *
- * Snes9x is freeware for PERSONAL USE only. Commercial users should
- * seek permission of the copyright holders first. Commercial use includes
- * charging money for Snes9x or software derived from Snes9x.
- *
- * The copyright holders request that bug fixes and improvements to the code
- * should be forwarded to them so everyone can benefit from the modifications
- * in future versions.
- *
- * Super NES and Super Nintendo Entertainment System are trademarks of
- * Nintendo Co., Limited and its subsidiary companies.
- */
+/*****************************************************************************\
+     Snes9x - Portable Super Nintendo Entertainment System (TM) emulator.
+                This file is licensed under the Snes9x License.
+   For further information, consult the LICENSE file in the root directory.
+\*****************************************************************************/
+
 #include "snes9x.h"
 #include "memmap.h"
-#include "ppu.h"
-#include "dsp1.h"
-#include "cpuexec.h"
-#include "debug.h"
-#include "apu.h"
 #include "dma.h"
-#include "sa1.h"
-#include "psp/counter.h"
-#include "bsx.h"
-
-extern "C" {
-#include "cheats.h"
-}
-
-#include "srtc.h"
-#include "sdd1.h"
-#include "spc7110.h"
-
-#ifndef ZSNES_FX
+#include "apu/apu.h"
 #include "fxemu.h"
+#include "sdd1.h"
+#include "srtc.h"
+#include "snapshot.h"
+#include "cheats.h"
+#ifdef DEBUGGER
+#include "debug.h"
+#endif
 
-extern struct FxInit_s SuperFX;
-extern int os9x_SFX_overclock;
+static void S9xResetCPU (void);
+static void S9xSoftResetCPU (void);
 
-void S9xResetSuperFX (bool8 reset)
+
+static void S9xResetCPU (void)
 {
-	float frames_per_second;
-	float speed = 0;
-	
-    if (Settings.PAL)
-		frames_per_second = 50.0f;
+	S9xSoftResetCPU();
+	Registers.SL = 0xff;
+	Registers.P.W = 0;
+	Registers.A.W = 0;
+	Registers.X.W = 0;
+	Registers.Y.W = 0;
+	SetFlags(MemoryFlag | IndexFlag | IRQ | Emulation);
+	ClearFlags(Decimal);
+}
+
+static void S9xSoftResetCPU (void)
+{
+	CPU.Cycles = 182; // Or 188. This is the cycle count just after the jump to the Reset Vector.
+	CPU.PrevCycles = CPU.Cycles;
+	CPU.V_Counter = 0;
+	CPU.Flags = CPU.Flags & (DEBUG_MODE_FLAG | TRACE_FLAG);
+	CPU.PCBase = NULL;
+	CPU.NMIPending = FALSE;
+	CPU.IRQLine = FALSE;
+	CPU.IRQTransition = FALSE;
+	CPU.IRQExternal = FALSE;
+	CPU.MemSpeed = SLOW_ONE_CYCLE;
+	CPU.MemSpeedx2 = SLOW_ONE_CYCLE * 2;
+	CPU.FastROMSpeed = SLOW_ONE_CYCLE; // Now unused
+	CPU.InDMA = FALSE;
+	CPU.InHDMA = FALSE;
+	CPU.InDMAorHDMA = FALSE;
+	CPU.InWRAMDMAorHDMA = FALSE;
+	CPU.HDMARanInDMA = 0;
+	CPU.CurrentDMAorHDMAChannel = -1;
+	CPU.WhichEvent = HC_RENDER_EVENT;
+	CPU.NextEvent  = Timings.RenderPos;
+	CPU.WaitingForInterrupt = FALSE;
+	CPU.AutoSaveTimer = 0;
+	CPU.SRAMModified = FALSE;
+
+	Registers.PBPC = 0;
+	Registers.PB = 0;
+	Registers.PCw = S9xGetWord(0xfffc);
+	OpenBus = Registers.PCh;
+	Registers.D.W = 0;
+	Registers.DB = 0;
+	Registers.SH = 1;
+	Registers.SL -= 3;
+	Registers.XH = 0;
+	Registers.YH = 0;
+
+	ICPU.ShiftedPB = 0;
+	ICPU.ShiftedDB = 0;
+	SetFlags(MemoryFlag | IndexFlag | IRQ | Emulation);
+	ClearFlags(Decimal);
+
+	Timings.H_Max = Timings.H_Max_Master;
+	Timings.V_Max = Timings.V_Max_Master;
+	Timings.NMITriggerPos = 0xffff;
+	Timings.NextIRQTimer = 0x0fffffff;
+	Timings.IRQFlagChanging = IRQ_NONE;
+
+	if (Model->_5A22 == 2)
+		Timings.WRAMRefreshPos = SNES_WRAM_REFRESH_HC_v2;
 	else
-		frames_per_second = 60.0f;
-    
-	switch (os9x_SFX_overclock)
-	{
-		case 10:
-			speed = 0.417 * 10.5e6;
-			break;
-		case 20:
-			speed = 0.417 * 20.5e6;
-			break;
-		case 30:
-			speed = 0.417 * 30.5e6;
-			break;
-		case 40:
-			speed = 0.417 * 40.5e6;
-			break;
-		case 50:
-			speed = 0.417 * 50.5e6;
-			break;
-		case 60:
-			speed = 0.417 * 60.5e6;
-			break;
-		case 70:
-			speed = 0.417 * 70.5e6;
-			break;
-		case 80:
-			speed = 0.417 * 80.5e6;
-			break;
-		case 90:
-			speed = 0.417 * 90.5e6;
-			break;
-		case 100:
-			speed = 0.417 * 100.5e6;
-			break;
-	}
-	
-	//SuperFX.speedPerLine = (uint32) (0.417 * 10.5e6 * ((1.0 / (float) Memory.ROMFramesPerSecond) / ((float) (Settings.PAL ? SNES_MAX_PAL_VCOUNTER : SNES_MAX_NTSC_VCOUNTER))));
-	SuperFX.speedPerLine = (uint32) (speed * ((1.0f / frames_per_second) / ((float) (Settings.PAL ? SNES_MAX_PAL_VCOUNTER : SNES_MAX_NTSC_VCOUNTER))));
-	SuperFX.speedPerLinex2 = SuperFX.speedPerLine * 2;
-	
-	if(reset)
-	{
-		SuperFX.oneLineDone = false;
-		SuperFX.vFlags = 0; //FX_FLAG_ROM_BUFFER;// | FX_FLAG_ADDRESS_CHECKING;
-		FxReset (&SuperFX);
-	}
-}
-#endif
+		Timings.WRAMRefreshPos = SNES_WRAM_REFRESH_HC_v1;
 
-static void S9xResetCPU ()
-{		
-    Registers.PB = 0;
-    Registers.PCw = S9xGetWord (0xFFFC);
-    Registers.D.W = 0;
-    Registers.DB = 0;
-    Registers.SH = 1;
-    Registers.SL = 0xFF;
-    Registers.XH = 0;
-    Registers.YH = 0;
-    Registers.P.W = 0;
+	S9xSetPCBase(Registers.PBPC);
 
-    ICPU.ShiftedPB = 0;
-    ICPU.ShiftedDB = 0;
-    SetFlags (MemoryFlag | IndexFlag | IRQ | Emulation);
-    ClearFlags (Decimal);
+	ICPU.S9xOpcodes = S9xOpcodesE1;
+	ICPU.S9xOpLengths = S9xOpLengthsM1X1;
 
-    CPU.Flags = CPU.Flags & (DEBUG_MODE_FLAG | TRACE_FLAG);
-    CPU.BranchSkip = FALSE;
-    CPU.NMIActive = FALSE;
-    CPU.IRQActive = FALSE;
-    CPU.WaitingForInterrupt = FALSE;
-    CPU.InDMA = FALSE;
-    CPU.WhichEvent = HBLANK_START_EVENT;
-    S9x_Current_HBlank_Event=S9xDoHBlankProcessing_HBLANK_START_EVENT;
-    
-    CPU.PC = NULL;
-    CPU.PCBase = NULL;
-    CPU.PCAtOpcodeStart = NULL;
-    CPU.WaitAddress = NULL;
-    CPU.WaitCounter = 0;
-    CPU.Cycles = 0;
-    old_cpu_cycles=0;
-    cpu_glob_cycles=0;
-    
-    CPU.NextEvent = Settings.HBlankStart;
-    CPU.V_Counter = 0;
-    CPU.MemSpeed = SLOW_ONE_CYCLE;
-    CPU.MemSpeedx2 = SLOW_ONE_CYCLE * 2;
-    CPU.FastROMSpeed = SLOW_ONE_CYCLE;
-    CPU.AutoSaveTimer = 0;
-    CPU.SRAMModified = FALSE;
-    // CPU.NMITriggerPoint = 4; // Set when ROM image loaded
-    CPU.BRKTriggered = FALSE;
-    //CPU.TriedInterleavedMode2 = FALSE; // Reset when ROM image loaded
-    CPU.NMICycleCount = 0;
-    CPU.IRQCycleCount = 0;
-    S9xSetPCBase (Registers.PBPC);
-
-#ifndef VAR_CYCLES
-    ICPU.Speed = S9xE1M1X1;
-#endif
-    ICPU.S9xOpcodes = S9xOpcodesE1;
-    ICPU.CPUExecuting = TRUE;
-
-    S9xUnpackStatus();
+	S9xUnpackStatus();
 }
 
-#ifdef ZSNES_FX
-START_EXTERN_C
-void S9xResetSuperFX ();
-bool8 WinterGold = 0;
-extern uint8 *C4Ram;
-END_EXTERN_C
-#endif
-void debug_dump(const char* filename);
-//int msgBoxLines(char* msg,int delay);
 void S9xReset (void)
 {
-	//	msgBoxLines("S9xReset called",80);	
-	//MyCounter_Init();
-	S9xResumeSoundProcess();
-	S9xSuspendSoundProcess();
-#ifdef _BSX_151_
-	if (Settings.BS)//add azz 080517
-		S9xResetBSX();
-#endif
+	S9xResetSaveTimer(FALSE);
 
-    if (Settings.SuperFX)
-        S9xResetSuperFX (true);
+	memset(Memory.RAM, 0x55, sizeof(Memory.RAM));
+	memset(Memory.VRAM, 0x00, sizeof(Memory.VRAM));
+	memset(Memory.FillRAM, 0, 0x8000);
 
-#ifdef ZSNES_FX
-    WinterGold = Settings.WinterGold;
-#endif
-    ZeroMemory (ROM_GLOBAL, 0x8000);
-    memset (VRAM, 0x00, 0x10000);
-    memset (RAM, 0x55, 0x20000);
+	S9xResetBSX();
+	S9xResetCPU();
+	S9xResetPPU();
+	S9xResetDMA();
+	S9xResetAPU();
+    S9xResetMSU();
 
+	if (Settings.DSP)
+		S9xResetDSP();
+	if (Settings.SuperFX)
+		S9xResetSuperFX();
+	if (Settings.SA1)
+		S9xSA1Init();
+	if (Settings.SDD1)
+		S9xResetSDD1();
 	if (Settings.SPC7110)
 		S9xResetSPC7110();
-    S9xResetCPU ();
-    S9xResetPPU ();
+	if (Settings.C4)
+		S9xInitC4();
+	if (Settings.OBC1)
+		S9xResetOBC1();
 	if (Settings.SRTC)
-		S9xResetSRTC ();
-    if (Settings.SDD1)
-        S9xResetSDD1 ();
+		S9xResetSRTC();
+	if (Settings.MSU1)
+		S9xMSU1Init();
 
-    S9xResetDMA ();
-    S9xResetAPU ();
-    S9xResetDSP1 ();
-    S9xSA1Init ();
-    if (Settings.C4)
-        S9xInitC4 ();
-    S9xInitCheatData ();
+	S9xInitCheatData();
+}
 
-    Settings.Paused = FALSE;
-    
-        //Init CPU Map & co
-    CPU.Memory_Map=(uint8*)Map;
-    CPU.Memory_WriteMap=(uint8*)Memory.WriteMap;
-    CPU.Memory_MemorySpeed=(uint8*)Memory.MemorySpeed;
-    CPU.Memory_BlockIsRAM=(uint8*)Memory.BlockIsRAM;
-//    CPU.Memory_SRAM=SRAM;
-    CPU.Memory_BWRAM=BWRAM;
-    CPU.Memory_SRAMMask=Memory.SRAMMask;
-	
-/*    __asm 
-    {
-    	LDR 	R0, = CPU
-  	    ADD		R0,R0,R10
-  		STR	 	R9,[R0,#124]
-  		STR	 	R10,[R0,#128]
-    } 
-	*/
+void S9xSoftReset (void)
+{
+	S9xResetSaveTimer(FALSE);
+
+	memset(Memory.FillRAM, 0, 0x8000);
+
+	if (Settings.BS)
+		S9xResetBSX();
+
+	S9xSoftResetCPU();
+	S9xSoftResetPPU();
+	S9xResetDMA();
+	S9xSoftResetAPU();
+    S9xResetMSU();
+
+	if (Settings.DSP)
+		S9xResetDSP();
+	if (Settings.SuperFX)
+		S9xResetSuperFX();
+	if (Settings.SA1)
+		S9xSA1Init();
+	if (Settings.SDD1)
+		S9xResetSDD1();
+	if (Settings.SPC7110)
+		S9xResetSPC7110();
+	if (Settings.C4)
+		S9xInitC4();
+	if (Settings.OBC1)
+		S9xResetOBC1();
+	if (Settings.SRTC)
+		S9xResetSRTC();
+	if (Settings.MSU1)
+		S9xMSU1Init();
+
+	S9xInitCheatData();
 }

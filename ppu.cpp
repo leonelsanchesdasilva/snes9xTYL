@@ -55,6 +55,14 @@
 #include "srtc.h"
 #include "bsx.h"
 
+#define VRAM Memory.VRAM
+#define ROM_GLOBAL Memory.FillRAM
+#define RAM Memory.RAM
+#define SNES_HEIGHT_NTSC SNES_HEIGHT
+#define SNES_HEIGHT_PAL SNES_HEIGHT
+#define CLEAR_IRQ_SOURCE(x) do { (void)(x); } while (0)
+#define S9xSetIRQ(x) (CPU.IRQExternal = TRUE)
+
 extern uint32 os9x_gammavalue;
 extern int debug_counts[];
 extern char str_tmp[256];
@@ -73,66 +81,7 @@ void ComputeClipWindowsFix();
 
 void S9xUpdateHTimer ()
 {
-    if (PPUPack.PPU.HTimerEnabled)
-    {
-#ifdef DEBUGGER
-	missing.hirq_pos = PPUPack.PPU.IRQHBeamPos;
-#endif
-	PPUPack.PPU.HTimerPosition = PPUPack.PPU.IRQHBeamPos * Settings.H_Max / SNES_HCOUNTER_MAX;
-	if (PPUPack.PPU.HTimerPosition == Settings.H_Max ||
-	    PPUPack.PPU.HTimerPosition == Settings.HBlankStart)
-	{
-	    PPUPack.PPU.HTimerPosition--;
-	}
-
-	if (!PPUPack.PPU.VTimerEnabled || CPU.V_Counter == PPUPack.PPU.IRQVBeamPos)
-	{
-	    if (PPUPack.PPU.HTimerPosition < CPU.Cycles)
-	    {
-		// Missed the IRQ on this line already
-		if (CPU.WhichEvent == HBLANK_END_EVENT ||
-		    CPU.WhichEvent == HTIMER_AFTER_EVENT)
-		{
-		    CPU.WhichEvent = HBLANK_END_EVENT;
-		    S9x_Current_HBlank_Event=S9xDoHBlankProcessing_HBLANK_END_EVENT;
-		    CPU.NextEvent = Settings.H_Max;
-		}
-		else
-		{
-		    CPU.WhichEvent = HBLANK_START_EVENT;
-		    S9x_Current_HBlank_Event=S9xDoHBlankProcessing_HBLANK_START_EVENT;
-		    CPU.NextEvent = Settings.HBlankStart;
-		}
-	    }
-	    else
-	    {
-		if (CPU.WhichEvent == HTIMER_BEFORE_EVENT ||
-		    CPU.WhichEvent == HBLANK_START_EVENT)
-		{
-		    if (PPUPack.PPU.HTimerPosition > Settings.HBlankStart)
-		    {
-			// HTimer was to trigger before h-blank start,
-			// now triggers after start of h-blank
-			CPU.NextEvent = Settings.HBlankStart;
-			CPU.WhichEvent = HBLANK_START_EVENT;
-			S9x_Current_HBlank_Event=S9xDoHBlankProcessing_HBLANK_START_EVENT;
-		    }
-		    else
-		    {
-			CPU.NextEvent = PPUPack.PPU.HTimerPosition;
-			CPU.WhichEvent = HTIMER_BEFORE_EVENT;
-			S9x_Current_HBlank_Event=S9xDoHBlankProcessing_HTIMER_BEFORE_EVENT;
-		    }
-		}
-		else
-		{
-		    CPU.WhichEvent = HTIMER_AFTER_EVENT;
-		    S9x_Current_HBlank_Event=S9xDoHBlankProcessing_HTIMER_AFTER_EVENT;
-		    CPU.NextEvent = PPUPack.PPU.HTimerPosition;
-		}
-	    }
-	}
-    }
+    S9xUpdateIRQPositions(false);
 }
 
 
@@ -1659,7 +1608,7 @@ uint8 S9xGetPPU (uint16 Address)
 #ifdef DEBUGGER
 	    missing.wram_read = 1;
 #endif
-	    byte = RAM [PPUPack.PPU.WRAM++];
+	    byte = Memory.RAM [PPUPack.PPU.WRAM++];
 	    PPUPack.PPU.WRAM &= 0x1FFFF;
 	    break;
 	case 0x2181:
@@ -1883,9 +1832,9 @@ void S9xSetCPU (uint8 byte, uint16 Address)
 	    (ROM_GLOBAL [0x4210] & 0x80) &&
 	    !CPU.NMIActive)
 	{
-	    CPU.Flags |= NMI_FLAG;
+	    CPU.NMIPending = TRUE;
+	    Timings.NMITriggerPos = CPU.Cycles + 6;
 	    CPU.NMIActive = TRUE;
-	    CPU.NMICycleCount = CPU.NMITriggerPoint;
 	}
 	break;
     case 0x4201:
@@ -2021,8 +1970,6 @@ void S9xSetCPU (uint8 byte, uint16 Address)
 	    }
 	    else
 		CPU.FastROMSpeed = SLOW_ONE_CYCLE;
-
-	    Memory.FixROMSpeed ();
 	}
 	/* FALL */
     case 0x420e:
@@ -2068,7 +2015,7 @@ void S9xSetCPU (uint8 byte, uint16 Address)
     case 0x4360:
     case 0x4370:
 	d = (Address >> 4) & 0x7;
-	DMA[d].TransferDirection = (byte & 128) != 0 ? 1 : 0;
+	DMA[d].ReverseTransfer = (byte & 128) != 0 ? 1 : 0;
 	DMA[d].HDMAIndirectAddressing = (byte & 64) != 0 ? 1 : 0;
 	DMA[d].AAddressDecrement = (byte & 16) != 0 ? 1 : 0;
 	DMA[d].AAddressFixed = (byte & 8) != 0 ? 1 : 0;
@@ -3354,3 +3301,18 @@ void S9xSuperFXExec ()
 
 
 #endif*/
+
+void S9xUpdateIRQPositions (bool initial)
+{
+    if (PPU.VTimerEnabled || PPU.HTimerEnabled)
+    {
+        int32 h = PPU.HTimerEnabled ? (PPU.IRQHBeamPos * ONE_DOT_CYCLE + 14) : -1;
+        Timings.IRQTriggerCycles = h;
+    }
+    (void)initial;
+}
+
+void S9xSoftResetPPU (void)
+{
+    S9xResetPPU ();
+}

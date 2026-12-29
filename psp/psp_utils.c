@@ -1,4 +1,4 @@
-#include "unzip.h"
+#include "unzip/unzip.h"
 
 int snd_beep1_handle[6];
 int snd_beep1_current;
@@ -116,11 +116,11 @@ void load_background(){
 		l = unzinfo.uncompressed_size;
 		for (;;) {
 			if (l>4096) {
-				unzReadCurrentFile(zip_file,(void*)(buffer), 4096, NULL);
+				unzReadCurrentFile(zip_file,(void*)(buffer), 4096);
 				fwrite(buffer,1,4096,jpegFile);
 				l-=4096;
 			} else {
-				unzReadCurrentFile(zip_file,(void*)(buffer), l, NULL);
+				unzReadCurrentFile(zip_file,(void*)(buffer), l);
 				fwrite(buffer,1,l,jpegFile);
 				break;
 			}

@@ -52,6 +52,20 @@
 #include "cheats.h"
 #include "tile_psp.h"
 
+#define VRAM Memory.VRAM
+#define ROM_GLOBAL Memory.FillRAM
+#define INC_DEBUG_COUNT(i)
+#define SET_DEBUG_COUNT(i,a)
+#define SUBSCREEN_COLOUR_WINDOW           33
+#define MAINSCREEN_COLOUR_WINDOW          34
+#define FIXCOLORCOUNT_ON_NO_COLOUR_WINDOW 38
+#define FIXCOLORCOUNT_ON_COLOUR_WINDOW    39
+#define MAINCOLORCOUNT_CLIP               35
+#define MAINCOLORCOUNT_NO_CLIP            36
+#define PALETTE_CAHNGE_COUNT              37
+#define TRANCE_COUNT                      47
+#define NO_TRANCE_COUNT                   48
+
 
 
 

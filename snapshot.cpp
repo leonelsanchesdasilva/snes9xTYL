@@ -65,6 +65,12 @@
 #include "sdd1.h"
 #include "spc7110.h"
 
+#define VRAM Memory.VRAM
+#define ROM_GLOBAL Memory.FillRAM
+#define SEEK_STREAM(p, r, s) REVERT_STREAM(s, p, r)
+
+void S9xResetSaveTimer (bool8) {}
+
 extern uint8 SRAM[];
 
 #ifdef ZSNES_FX
@@ -263,7 +269,7 @@ static FreezeData SnapPPU [] = {
 
 static FreezeData SnapDMA [] = {
 #define O(N) \
-    {OFFSET (TransferDirection) + N * sizeof (struct SDMA), 1, INT_V}, \
+    {OFFSET (ReverseTransfer) + N * sizeof (struct SDMA), 1, INT_V}, \
     {OFFSET (AAddressFixed) + N * sizeof (struct SDMA), 1, INT_V}, \
     {OFFSET (AAddressDecrement) + N * sizeof (struct SDMA), 1, INT_V}, \
     {OFFSET (TransferMode) + N * sizeof (struct SDMA), 1, INT_V}, \
@@ -276,8 +282,7 @@ static FreezeData SnapDMA [] = {
     {OFFSET (IndirectAddress) + N * sizeof (struct SDMA), 2, INT_V}, \
     {OFFSET (IndirectBank) + N * sizeof (struct SDMA), 1, INT_V}, \
     {OFFSET (Repeat) + N * sizeof (struct SDMA), 1, INT_V}, \
-    {OFFSET (LineCount) + N * sizeof (struct SDMA), 1, INT_V}, \
-    {OFFSET (FirstLine) + N * sizeof (struct SDMA), 1, INT_V}
+    {OFFSET (LineCount) + N * sizeof (struct SDMA), 1, INT_V}
 
     O(0), O(1), O(2), O(3), O(4), O(5), O(6), O(7)
 #undef O
@@ -381,8 +386,6 @@ static FreezeData SnapSA1Registers [] = {
 
 static FreezeData SnapSA1 [] = {
     {OFFSET (Flags), 4, INT_V},
-    {OFFSET (NMIActive), 1, INT_V},
-    {OFFSET (IRQActive), 1, INT_V},
     {OFFSET (WaitingForInterrupt), 1, INT_V},
     {OFFSET (op1), 2, INT_V},
     {OFFSET (op2), 2, INT_V},
@@ -635,7 +638,7 @@ static void Freeze_Internal (STREAM stream)
 
 // RAM and VRAM
     FreezeBlock (stream, "VRA", VRAM, 0x10000);
-    FreezeBlock (stream, "RAM", RAM, 0x20000);
+    FreezeBlock (stream, "RAM", Memory.RAM, 0x20000);
     FreezeBlock (stream, "SRA", SRAM, 0x20000);
     FreezeBlock (stream, "FIL", ROM_GLOBAL, 0x8000);
     if (Settings.APUEnabled)
@@ -650,7 +653,7 @@ static void Freeze_Internal (STREAM stream)
     }
     if (Settings.SA1)
     {
-	SA1Registers.PCw = SA1.PC - SA1.PCBase;
+	SA1Registers.PCw = (uint16)(SA1Registers.PBPC & 0xffff);
 	S9xSA1PackStatus ();
 	FreezeStruct (stream, "SA1", &SA1, SnapSA1, COUNT (SnapSA1));
 	FreezeStruct (stream, "SAR", &SA1Registers, SnapSA1Registers, 
@@ -722,7 +725,7 @@ static int Unfreeze (STREAM stream)
 	}
 
     if (strcasecmp (rom_fname, ROMFilename) != 0 &&
-		strcasecmp (S9xBasename (rom_fname), S9xBasename (ROMFilename)) != 0)
+		strcasecmp (S9xBasename (rom_fname).c_str(), S9xBasename (ROMFilename).c_str()) != 0)
     {
 //		S9xMessage (S9X_WARNING, S9X_FREEZE_ROM_NAME,
 //		    "Current loaded ROM image doesn't match that required by freeze-game file.");
@@ -739,9 +742,6 @@ static int Unfreeze (STREAM stream)
 	{
 		return (result);
 	}
-
-
-    Memory.FixROMSpeed ();
     CPU.Flags |= old_flags & (DEBUG_MODE_FLAG | TRACE_FLAG |
 			      SINGLE_STEP_FLAG | FRAME_ADVANCE_FLAG);
     if ((result = UnfreezeStruct (stream, "REG", &Registers, SnapRegisters, COUNT (SnapRegisters))) != SUCCESS)
@@ -772,7 +772,7 @@ static int Unfreeze (STREAM stream)
 		return (result);		
 	}
 
-    if ((result = UnfreezeBlock (stream, "RAM", RAM, 0x20000)) != SUCCESS)
+    if ((result = UnfreezeBlock (stream, "RAM", Memory.RAM, 0x20000)) != SUCCESS)
 	{
 		return (result);
 	}
@@ -834,7 +834,7 @@ static int Unfreeze (STREAM stream)
 		return (result);
 	}
 
-	S9xFixSA1AfterSnapshotLoad ();
+	S9xSA1PostLoadState ();
 	SA1.Flags |= sa1_old_flags & (TRACE_FLAG);
     }
 	}
@@ -877,7 +877,6 @@ static int Unfreeze (STREAM stream)
     
     S9xUnpackStatus ();
     S9xFixCycles ();
-    S9xReschedule ();
 #ifdef ZSNES_FX
     if (Settings.SuperFX)
 	S9xSuperFXPostLoadState ();
@@ -1384,7 +1383,7 @@ bool8 S9xUnfreezeZSNES (const char *filename)
 		S9xSetPPU (t [455], 0x2131);
 		// vraminctype ...
 		
-		READ_STREAM (RAM, 128 * 1024, fs);
+		READ_STREAM (Memory.RAM, 128 * 1024, fs);
 		READ_STREAM (VRAM, 64 * 1024, fs);
 		
 		if (Settings.APUEnabled)
@@ -1508,7 +1507,7 @@ bool8 S9xUnfreezeZSNES (const char *filename)
 			
 			READ_STREAM (SRAM, 64 * 1024, fs);
 			SEEK_STREAM (64 * 1024, SEEK_CUR,fs);
-			S9xFixSA1AfterSnapshotLoad ();
+			S9xSA1PostLoadState ();
 		}
 /*		if(Settings.SPC7110)
 		{
@@ -1650,7 +1649,6 @@ READ_STREAM(&temp, 4, fs);
 		}*/
 		CLOSE_STREAM (fs);
 		
-		Memory.FixROMSpeed ();
 		IPPU.ColorsChanged = TRUE;
 		IPPU.OBJChanged = TRUE;
 		CPU.InDMA = FALSE;
@@ -1663,7 +1661,6 @@ READ_STREAM(&temp, 4, fs);
 		S9xSetPCBase (ICPU.ShiftedPB + Registers.PCw);
 		S9xUnpackStatus ();
 		S9xFixCycles ();
-		S9xReschedule ();
 #ifdef ZSNES_FX
 		if (Settings.SuperFX)
 			S9xSuperFXPostLoadState ();

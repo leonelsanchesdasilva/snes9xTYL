@@ -750,6 +750,7 @@ void StopAnalyze(){
 #define SLASH_STR "/"
 #define SLASH_CHAR '/'
 
+#if 0
 void _makepath( char *path, const char *drive, const char *dir, const char *fname, const char *ext ){
 	if ( drive && *drive ){
 		*path       = *drive;
@@ -828,6 +829,7 @@ void _splitpath( const char *path, char *drive, char *dir, char *fname, char *ex
 		}
 	}
 }
+#endif
 #ifndef atoi
 int  atoi ( const char * s ){
 	int i,r;

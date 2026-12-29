@@ -121,9 +121,11 @@ extern int os9x_hack;
 #include <time.h>
 #include <math.h>
 
+#ifndef __cplusplus
 #define bool int
 #define false 0
 #define true 1
+#endif
 
 
 #include "pg.h"

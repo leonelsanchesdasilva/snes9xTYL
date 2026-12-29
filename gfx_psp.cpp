@@ -52,6 +52,9 @@
 #include "cheats.h"
 #include "tile_psp.h"
 
+#define VRAM Memory.VRAM
+#define ROM_GLOBAL Memory.FillRAM
+
 
 
 

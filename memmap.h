@@ -1,265 +1,231 @@
-/*
- * Snes9x - Portable Super Nintendo Entertainment System (TM) emulator.
- *
- * (c) Copyright 1996 - 2001 Gary Henderson (gary.henderson@ntlworld.com) and
- *                           Jerremy Koot (jkoot@snes9x.com)
- *
- * Super FX C emulator code 
- * (c) Copyright 1997 - 1999 Ivar (ivar@snes9x.com) and
- *                           Gary Henderson.
- * Super FX assembler emulator code (c) Copyright 1998 zsKnight and _Demo_.
- *
- * DSP1 emulator code (c) Copyright 1998 Ivar, _Demo_ and Gary Henderson.
- * C4 asm and some C emulation code (c) Copyright 2000 zsKnight and _Demo_.
- * C4 C code (c) Copyright 2001 Gary Henderson (gary.henderson@ntlworld.com).
- *
- * DOS port code contains the works of other authors. See headers in
- * individual files.
- *
- * Snes9x homepage: http://www.snes9x.com
- *
- * Permission to use, copy, modify and distribute Snes9x in both binary and
- * source form, for non-commercial purposes, is hereby granted without fee,
- * providing that this license information and copyright notice appear with
- * all copies and any derived work.
- *
- * This software is provided 'as-is', without any express or implied
- * warranty. In no event shall the authors be held liable for any damages
- * arising from the use of this software.
- *
- * Snes9x is freeware for PERSONAL USE only. Commercial users should
- * seek permission of the copyright holders first. Commercial use includes
- * charging money for Snes9x or software derived from Snes9x.
- *
- * The copyright holders request that bug fixes and improvements to the code
- * should be forwarded to them so everyone can benefit from the modifications
- * in future versions.
- *
- * Super NES and Super Nintendo Entertainment System are trademarks of
- * Nintendo Co., Limited and its subsidiary companies.
- */
-#ifndef _memmap_h_
-#define _memmap_h_
+/*****************************************************************************\
+     Snes9x - Portable Super Nintendo Entertainment System (TM) emulator.
+                This file is licensed under the Snes9x License.
+   For further information, consult the LICENSE file in the root directory.
+\*****************************************************************************/
+
+#ifndef _MEMMAP_H_
+#define _MEMMAP_H_
+
 #include "snes9x.h"
 
-#ifdef FAST_LSB_WORD_ACCESS
-#define READ_WORD(s) (*(uint16 *) (s))
-#define READ_DWORD(s) (*(uint32 *) (s))
-#define WRITE_WORD(s, d) (*(uint16 *) (s) = (d)
-#define WRITE_DWORD(s, d) (*(uint32 *) (s) = (d)
-#else
-#define READ_WORD(s) ( *(uint8 *) (s) |\
-		      (*((uint8 *) (s) + 1) << 8))
-#define READ_DWORD(s) ( *(uint8 *) (s) |\
-		       (*((uint8 *) (s) + 1) << 8) |\
-		       (*((uint8 *) (s) + 2) << 16) |\
-		       (*((uint8 *) (s) + 3) << 24))
-#define WRITE_WORD(s, d) *(uint8 *) (s) = (d), \
-                         *((uint8 *) (s) + 1) = (d) >> 8
-#define WRITE_DWORD(s, d) *(uint8 *) (s) = (uint8) (d), \
-                          *((uint8 *) (s) + 1) = (uint8) ((d) >> 8),\
-                          *((uint8 *) (s) + 2) = (uint8) ((d) >> 16),\
-                          *((uint8 *) (s) + 3) = (uint8) ((d) >> 24)
-#define WRITE_3WORD(s, d) *(uint8 *) (s) = (uint8) (d), \
-                          *((uint8 *) (s) + 1) = (uint8) ((d) >> 8),\
-                          *((uint8 *) (s) + 2) = (uint8) ((d) >> 16)
-#define READ_3WORD(s) ( *(uint8 *) (s) |\
-                       (*((uint8 *) (s) + 1) << 8) |\
-                       (*((uint8 *) (s) + 2) << 16))
+#define MEMMAP_BLOCK_SIZE	(0x1000)
+#define MEMMAP_NUM_BLOCKS	(0x1000000 / MEMMAP_BLOCK_SIZE)
+#define MEMMAP_SHIFT		(12)
+#define MEMMAP_MASK			(MEMMAP_BLOCK_SIZE - 1)
 
-#endif
+#include <string>
+#include <vector>
+#include <cstdint>
 
-#define MEMMAP_BLOCK_SIZE (0x1000)
-#define MEMMAP_NUM_BLOCKS (0x1000000 / MEMMAP_BLOCK_SIZE)
-#define MEMMAP_BLOCKS_PER_BANK (0x10000 / MEMMAP_BLOCK_SIZE)
-#define MEMMAP_SHIFT 12
-#define MEMMAP_MASK (MEMMAP_BLOCK_SIZE - 1)
-#define MEMMAP_MAX_SDD1_LOGGED_ENTRIES (0x10000 / 8)
+struct CMemory
+{
+	enum
+	{ MAX_ROM_SIZE = 0x1000000 };
 
-class CMemory {
-public:
-	bool8 LoadROM (const char *);
-	int LoadROMMore(int TotalFileSize,int &retry_count);
-	void  InitROM (bool8);
-	bool8 LoadSRAM (char *);
-	bool8 SaveSRAM (char *);
-	bool8 LoadSRTC (void);
-	bool8 SaveSRTC (void);
-	bool8 Init ();
-	void  Deinit ();
-	bool8 TEMP_ReInit ();
-	void  TEMP_DeInit ();
-	void  FreeSDD1Data ();
+	enum file_formats
+	{ FILE_ZIP, FILE_JMA, FILE_DEFAULT };
 
-	/***********************/
-	/* GP32 */
-//	bool8 TEMP_DeInit();
-//	bool8 TEMP_ReInit();
-	/***********************/
+	enum
+	{ NOPE, YEAH, BIGFIRST, SMALLFIRST };
 
+	enum
+	{ MAP_TYPE_I_O, MAP_TYPE_ROM, MAP_TYPE_RAM };
 
-	void WriteProtectROM ();
-	void FixROMSpeed ();
-	void MapRAM ();
-	void MapExtraRAM ();
-//	char *Safe (const char *);
-	void DeInterleavedRom(bool8 Tales);
-	
-	void ResetSpeedMap();
-	void JumboLoROMMap (bool8);
-	void LoROMMap ();
-	void LoROM24MBSMap ();
-	void SRAM512KLoROMMap ();
-	void SRAM1024KLoROMMap ();
-	void SufamiTurboLoROMMap ();
-	void HiROMMap ();
-	void SuperFXROMMap ();
-	void TalesROMMap (bool8);
-	void AlphaROMMap ();
-	void SA1ROMMap ();
-	void BSHiROMMap ();
-	void SPC7110HiROMMap ();
-	bool8 AllASCII (uint8 *b, int size);
-	int  ScoreHiROM (bool8 skip_header, int32 offset=0);
-    int  ScoreLoROM (bool8 skip_header, int32 offset=0);
-	
-	//Speed hacks based on snes9x 3DS
-	//uint8 GetByte (uint32 Address);
-	bool SpeedHackAdd(int address, int cyclesPerSkip, int16 originalByte1, int16 originalByte2 = -1, int16 originalByte3 = -1, int16 originalByte4 = -1);
-    bool SpeedHackSA1Add(int address, int16 originalByte1, int16 originalByte2 = -1, int16 originalByte3 = -1, int16 originalByte4 = -1);
-	//void ApplySpeedHackPatches();
-	
-	void ApplyROMFixes ();
-	
-	void CheckForIPSPatch (const char *rom_filename, bool8 header,
-				uint32 &rom_size,const char *ips_ext);
-
-	const char *TVStandard ();
-	const char *Speed ();
-	const char *StaticRAMSize ();
-	const char *MapType ();
-	const char *MapMode ();
-	const char *KartContents ();
-	const char *Size ();
-	const char *Headers ();
-	const char *ROMID ();
-	const char *CompanyID ();
-#ifdef _BSX_151_
-	//add azz 080517
-	void CMemory::map_WriteProtectROM (void);
-	void CMemory::Map_Initialize (void);
-	int CMemory::LoadROMMore_151(int TotalFileSize,int &retry_count);
-	void BS_151();
-#endif
-	void ParseSNESHeader (uint8 *RomHeader);
-	uint8 ROMRegion;
-	uint8 ExtendedFormat;
-	enum { NOPE, YEAH, BIGFIRST, SMALLFIRST };
-
-	enum {
-		MAP_PPU, MAP_CPU, MAP_DSP, MAP_LOROM_SRAM, MAP_HIROM_SRAM,
-		MAP_NONE, MAP_DEBUG, MAP_C4, MAP_BWRAM, MAP_BWRAM_BITMAP,
-		MAP_BWRAM_BITMAP2, MAP_SA1RAM
-#ifdef _BSX_151_
-		,MAP_BSX//add azz 20080517
-#endif
-		, MAP_SPC7110_ROM, MAP_SPC7110_DRAM, MAP_RONLY_SRAM
-		, MAP_LAST
+	enum
+	{
+		MAP_CPU,
+		MAP_PPU,
+		MAP_LOROM_SRAM,
+		MAP_LOROM_SRAM_B,
+		MAP_HIROM_SRAM,
+		MAP_DSP,
+		MAP_SA1RAM,
+		MAP_BWRAM,
+		MAP_BWRAM_BITMAP,
+		MAP_BWRAM_BITMAP2,
+		MAP_SPC7110_ROM,
+		MAP_SPC7110_DRAM,
+		MAP_RONLY_SRAM,
+		MAP_C4,
+		MAP_OBC_RAM,
+		MAP_SETA_DSP,
+		MAP_SETA_RISC,
+		MAP_BSX,
+		MAP_NONE,
+		MAP_LAST
 	};
-  //  enum { MAX_ROM_SIZE = 0x400000 };
-	uint32 MAX_ROM_SIZE;
-/*#ifdef __PSP__
-	SceUID ROM_HANDLER;
-#endif*/
 
+	uint8	NSRTHeader[32];
+	int32	HeaderCount;
 
-//    uint8 *RAM;
-    uint8 *ROM;
-//    uint8 *VRAM;
-//    uint8 *SRAM;
-//    uint8 *BWRAM;
-//    uint8 *ROM_GLOBAL;
-    uint8 *C4RAM;
-    bool8 HiROM;
-    bool8 LoROM;
-    uint16 SRAMMask;
-    uint8 SRAMSize;
-//    uint8 *Map [MEMMAP_NUM_BLOCKS];
-    uint8 *WriteMap [MEMMAP_NUM_BLOCKS];
-    uint8 MemorySpeed [MEMMAP_NUM_BLOCKS];
-    uint8 BlockIsRAM [MEMMAP_NUM_BLOCKS];
-    uint8 BlockIsROM [MEMMAP_NUM_BLOCKS];
-    char  ROMName [ROM_NAME_LEN];
-    char  ROMId [5];
-    char  CompanyId [3];
-    uint8 ROMSpeed;
-    uint8 ROMType;
-    uint8 ROMSize;
-    int32 ROMFramesPerSecond;
-    int32 HeaderCount;
-    uint32 CalculatedSize;
-    uint32 CalculatedChecksum;
-    uint32 ROMChecksum;
-    uint32 ROMComplementChecksum;
-    uint8  *SDD1Index;
-    uint8  *SDD1Data;
-    uint32 SDD1Entries;
-    uint32 SDD1LoggedDataCountPrev;
-    uint32 SDD1LoggedDataCount;
-    uint8  SDD1LoggedData [MEMMAP_MAX_SDD1_LOGGED_ENTRIES];
-    char ROMFilename [_MAX_PATH];
-    
-    uint32 sum1,sum2;
-    uint32 ROMCRC32;
+	uint8	RAM[0x20000];
+	std::vector<uint8_t> ROMStorage;
+	uint8   *ROM;
+	std::vector<uint8_t> SRAMStorage;
+	uint8	*SRAM;
+	const size_t SRAM_SIZE = 0x80000;
+	uint8	VRAM[0x10000];
+	uint8	*FillRAM;
+	uint8	*BWRAM;
+	uint8	*C4RAM;
+	uint8	*OBC1RAM;
+	uint8	*BSRAM;
+	uint8	*BIOSROM;
+
+	uint8	*Map[MEMMAP_NUM_BLOCKS];
+	uint8	*WriteMap[MEMMAP_NUM_BLOCKS];
+	uint8	BlockIsRAM[MEMMAP_NUM_BLOCKS];
+	uint8	BlockIsROM[MEMMAP_NUM_BLOCKS];
+	uint8	ExtendedFormat;
+
+	std::string ROMFilename;
+	char	ROMName[ROM_NAME_LEN];
+	char	ROMId[5];
+	int32	CompanyId;
+	uint8	ROMRegion;
+	uint8	ROMSpeed;
+	uint8	ROMType;
+	uint8	ROMSize;
+	uint32	ROMChecksum;
+	uint32	ROMComplementChecksum;
+	uint32	ROMCRC32;
+	unsigned char ROMSHA256[32];
+	int32	ROMFramesPerSecond;
+
+	bool8	HiROM;
+	bool8	LoROM;
+	uint8	SRAMSize;
+	uint32	SRAMMask;
+	uint32	CalculatedSize;
+	uint32	CalculatedChecksum;
+
+	// ports can assign this to perform some custom action upon loading a ROM (such as adjusting controls)
+	void	(*PostRomInitFunc) (void);
+
+	bool8	Init (void);
+	void	Deinit (void);
+
+	int		ScoreHiROM (bool8, int32 romoff = 0);
+	int		ScoreLoROM (bool8, int32 romoff = 0);
+	int		First512BytesCountZeroes() const;
+	uint32	HeaderRemove (uint32, uint8 *);
+	uint32	FileLoader (uint8 *, const char *, uint32);
+    bool8   LoadROMMem (const uint8 *, uint32, const char* optional_rom_filename = NULL);
+	bool8	LoadROM (const char *);
+    bool8	LoadROMInt (int32);
+    bool8   LoadMultiCartMem (const uint8 *, uint32, const uint8 *, uint32, const uint8 *, uint32);
+	bool8	LoadMultiCart (const char *, const char *);
+    bool8	LoadMultiCartInt ();
+	bool8	LoadSufamiTurbo ();
+	bool8	LoadBSCart ();
+	bool8	LoadGNEXT ();
+	bool8	LoadSRAM (const char *);
+	bool8	SaveSRAM (const char *);
+	void	ClearSRAM (bool8 onlyNonSavedSRAM = 0);
+	bool8	LoadSRTC (void);
+	bool8	SaveSRTC (void);
+	bool8	SaveMPAK (const char *);
+
+	void	ParseSNESHeader (uint8 *);
+	void	InitROM (void);
+
+	uint32	map_mirror (uint32, uint32);
+	void	map_lorom (uint32, uint32, uint32, uint32, uint32);
+	void	map_hirom (uint32, uint32, uint32, uint32, uint32);
+	void	map_lorom_offset (uint32, uint32, uint32, uint32, uint32, uint32);
+	void	map_hirom_offset (uint32, uint32, uint32, uint32, uint32, uint32);
+	void	map_space (uint32, uint32, uint32, uint32, uint8 *);
+	void	map_index (uint32, uint32, uint32, uint32, int, int);
+	void	map_System (void);
+	void	map_WRAM (void);
+	void	map_LoROMSRAM (void);
+	void	map_HiROMSRAM (void);
+	void	map_DSP (void);
+	void	map_C4 (void);
+	void	map_OBC1 (void);
+	void	map_SetaRISC (void);
+	void	map_SetaDSP (void);
+	void	map_WriteProtectROM (void);
+	void	Map_Initialize (void);
+	void	Map_LoROMMap (void);
+	void	Map_NoMAD1LoROMMap (void);
+	void	Map_JumboLoROMMap (void);
+	void	Map_ROM24MBSLoROMMap (void);
+	void	Map_SRAM512KLoROMMap (void);
+	void	Map_SufamiTurboLoROMMap (void);
+	void	Map_SufamiTurboPseudoLoROMMap (void);
+	void	Map_SuperFXLoROMMap (void);
+	void	Map_SetaDSPLoROMMap (void);
+	void	Map_SDD1LoROMMap (void);
+	void	Map_SDD1DecompressedMap (void);
+	void	Map_SA1LoROMMap (void);
+	void	Map_BSSA1LoROMMap (void);
+	void	Map_HiROMMap (void);
+	void	Map_ExtendedHiROMMap (void);
+	void	Map_SPC7110HiROMMap (void);
+	void	Map_BSCartLoROMMap(uint8);
+	void	Map_BSCartHiROMMap(void);
+
+	uint16	checksum_calc_sum (uint8 *, uint32);
+	uint16	checksum_mirror_sum (uint8 *, uint32 &, uint32 mask = 0x800000);
+	void	Checksum_Calculate (void);
+
+	bool8	match_na (const char *);
+	bool8	match_nn (const char *);
+	bool8	match_nc (const char *);
+	bool8	match_id (const char *);
+	void	ApplyROMFixes (void);
+    std::string SafeString(std::string s, bool allow_jis = false);
+	void	CheckForAnyPatch (const char *, bool8, int32 &);
+
+	void	MakeRomInfoText (char *);
+	std::string GetMultilineROMInfo();
+
+	const char *	MapType (void);
+	const char *	StaticRAMSize (void);
+	const char *	Size (void);
+	const char *	Revision (void);
+	const char *	KartContents (void);
+	const char *	Country (void);
+	const char *	PublishingCompany (void);
 };
-extern uint32 g_ROMCRC32;
-START_EXTERN_C
 
-struct SMEMMAPBLOCKS {
-    int   func;
-    uint8 MemorySpeed;
-	uint8 Direct;
-	uint8 BlockIsRAM;
-    uint8 BlockIsROM;
+struct SMulti
+{
+	int		cartType;
+	int32	cartSizeA, cartSizeB;
+	int32	sramSizeA, sramSizeB;
+	uint32	sramMaskA, sramMaskB;
+	uint32	cartOffsetA, cartOffsetB;
+	uint8	*sramA, *sramB;
+	char	fileNameA[PATH_MAX + 1], fileNameB[PATH_MAX + 1];
 };
-#if 0
-extern SMEMMAPBLOCKS GetByteMap [MEMMAP_NUM_BLOCKS];
-extern SMEMMAPBLOCKS GetWordMap [MEMMAP_NUM_BLOCKS];
-extern SMEMMAPBLOCKS SetByteMap [MEMMAP_NUM_BLOCKS];
-extern SMEMMAPBLOCKS SetWordMap [MEMMAP_NUM_BLOCKS];
-#endif
-//extern uint8 *Map [];
-extern uint8 ** const Map;
-extern CMemory Memory;
-extern uint8 SRAM[];
-extern uint8 *ROM_GLOBAL;
-//extern uint8 *RegRAM;
-extern uint8 RAM[];
-extern uint8 VRAM[];
-//extern uint8 *VRAMmode7;
-extern uint8 *BWRAM;
 
-extern uint8 *BSRAM;//add azz 080517
-extern uint8 *BIOSROM; // BS
+extern CMemory	Memory;
+extern SMulti	Multi;
 
-void S9xDeinterleaveMode2 ();
-END_EXTERN_C
+inline bool S9xInterlaceField()
+{
+	return (Memory.FillRAM[0x213F] & 0x80) >> 7;
+}
 
-void S9xAutoSaveSRAM ();
-void ApplySpeedHackPatches();
+void S9xAutoSaveSRAM (void);
+bool8 LoadZip(const char *, uint32 *, uint8 *, uint32);
 
-#ifdef NO_INLINE_SET_GET
-uint8 S9xGetByte (uint32 Address);
-uint16 S9xGetWord (uint32 Address);
-void S9xSetByte (uint8 Byte, uint32 Address);
-void S9xSetWord (uint16 Byte, uint32 Address);
-void S9xSetPCBase (uint32 Address);
-uint8 *S9xGetMemPointer (uint32 Address);
-uint8 *GetBasePointer (uint32 Address);
-#else
-#undef INLINE
-#define INLINE inline
+enum s9xwrap_t
+{
+	WRAP_NONE,
+	WRAP_BANK,
+	WRAP_PAGE
+};
+
+enum s9xwriteorder_t
+{
+	WRITE_01,
+	WRITE_10
+};
+
 #include "getset.h"
-#endif // NO_INLINE_SET_GET
 
-#endif // _memmap_h_
+#endif

@@ -48,6 +48,9 @@
 #include "apu.h"
 #include "cheats.h"
 
+#define VRAM Memory.VRAM
+#define ROM_GLOBAL Memory.FillRAM
+
 #define M7 19
 #define M8 19
 

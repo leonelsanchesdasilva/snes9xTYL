@@ -1,529 +1,443 @@
-/*
- * Snes9x - Portable Super Nintendo Entertainment System (TM) emulator.
- *
- * (c) Copyright 1996 - 2001 Gary Henderson (gary.henderson@ntlworld.com) and
- *                           Jerremy Koot (jkoot@snes9x.com)
- *
- * Super FX C emulator code 
- * (c) Copyright 1997 - 1999 Ivar (ivar@snes9x.com) and
- *                           Gary Henderson.
- * Super FX assembler emulator code (c) Copyright 1998 zsKnight and _Demo_.
- *
- * DSP1 emulator code (c) Copyright 1998 Ivar, _Demo_ and Gary Henderson.
- * C4 asm and some C emulation code (c) Copyright 2000 zsKnight and _Demo_.
- * C4 C code (c) Copyright 2001 Gary Henderson (gary.henderson@ntlworld.com).
- *
- * DOS port code contains the works of other authors. See headers in
- * individual files.
- *
- * Snes9x homepage: http://www.snes9x.com
- *
- * Permission to use, copy, modify and distribute Snes9x in both binary and
- * source form, for non-commercial purposes, is hereby granted without fee,
- * providing that this license information and copyright notice appear with
- * all copies and any derived work.
- *
- * This software is provided 'as-is', without any express or implied
- * warranty. In no event shall the authors be held liable for any damages
- * arising from the use of this software.
- *
- * Snes9x is freeware for PERSONAL USE only. Commercial users should
- * seek permission of the copyright holders first. Commercial use includes
- * charging money for Snes9x or software derived from Snes9x.
- *
- * The copyright holders request that bug fixes and improvements to the code
- * should be forwarded to them so everyone can benefit from the modifications
- * in future versions.
- *
- * Super NES and Super Nintendo Entertainment System are trademarks of
- * Nintendo Co., Limited and its subsidiary companies.
- */
+/*****************************************************************************\
+     Snes9x - Portable Super Nintendo Entertainment System (TM) emulator.
+                This file is licensed under the Snes9x License.
+   For further information, consult the LICENSE file in the root directory.
+\*****************************************************************************/
+
 #ifndef _SNES9X_H_
 #define _SNES9X_H_
 
-//#define VERSION "1.39"
+#ifndef VERSION
+#define VERSION	"1.63"
+#endif
 
 #include "port.h"
 #include "65c816.h"
 #include "messages.h"
 
-#if defined(USE_GLIDE) && !defined(GFX_MULTI_FORMAT)
-#define GFX_MULTI_FORMAT
-#endif
-
-#define ROM_NAME_LEN 23
-
 #ifdef ZLIB
-//#ifndef __WIN32__
-#include "zlib.h"
-//#endif
-#define STREAM gzFile
-#define READ_STREAM(p,l,s) gzread (s,p,l)
-#define WRITE_STREAM(p,l,s) gzwrite (s,p,l)
-#define OPEN_STREAM(f,m) gzopen (f,m)
-#define CLOSE_STREAM(s) gzclose (s)
-#define SEEK_STREAM(p,r,s) gzseek(s,p,r)
+#include <zlib.h>
+#define FSTREAM					gzFile
+#define READ_FSTREAM(p, l, s)	gzread(s, p, l)
+#define WRITE_FSTREAM(p, l, s)	gzwrite(s, p, l)
+#define GETS_FSTREAM(p, l, s)	gzgets(s, p, l)
+#define GETC_FSTREAM(s)			gzgetc(s)
+#define OPEN_FSTREAM(f, m)		gzopen(f, m)
+#define REOPEN_FSTREAM(f, m)		gzdopen(f, m)
+#define FIND_FSTREAM(f)			gztell(f)
+#define REVERT_FSTREAM(s, o, p)	gzseek(s, o, p)
+#define CLOSE_FSTREAM(s)			gzclose(s)
 #else
-#ifdef __GP32__
-#define STREAM long * //F_HANDLE * 
-#define READ_STREAM(p,l,s) gp32_fread ((unsigned char*)p,(long)l,s)
-#define WRITE_STREAM(p,l,s) gp32_fwrite ((unsigned char*)p,(long)l,s)
-#define OPEN_STREAM(f,m) gp32_fopen ((char*)f,(char*)m)
-#define CLOSE_STREAM(s) gp32_fclose (s)
-#define SEEK_STREAM(p,r,s) gp32_fseek(p,r,s)
-
-#else
-#define STREAM FILE *
-#define READ_STREAM(p,l,s) fread (p,1,l,s)
-#define WRITE_STREAM(p,l,s) fwrite (p,1,l,s)
-#define OPEN_STREAM(f,m) fopen (f,m)
-#define CLOSE_STREAM(s) fclose (s)
-#define SEEK_STREAM(p,r,s) fseek(s,p,r)
-
-#endif
+#define FSTREAM					FILE *
+#define READ_FSTREAM(p, l, s)	fread(p, 1, l, s)
+#define WRITE_FSTREAM(p, l, s)	fwrite(p, 1, l, s)
+#define GETS_FSTREAM(p, l, s)	fgets(p, l, s)
+#define GETC_FSTREAM(s)			fgetc(s)
+#define OPEN_FSTREAM(f, m)		fopen(f, m)
+#define REOPEN_FSTREAM(f, m)		fdopen(f, m)
+#define FIND_FSTREAM(s)			ftell(s)
+#define REVERT_FSTREAM(s, o, p)	fseek(s, o, p)
+#define CLOSE_FSTREAM(s)			fclose(s)
 #endif
 
+#ifdef __cplusplus
+#include "fscompat.h"
+#include "stream.h"
 
-/* SNES screen width and height */
-#define SNES_WIDTH		256
-#define SNES_HEIGHT_NTSC		224
-#define SNES_HEIGHT_PAL			224
-#define SNES_HEIGHT_EXTENDED	239
-#define IMAGE_WIDTH		(Settings.SupportHiRes ? SNES_WIDTH * 2 : SNES_WIDTH)
-#define IMAGE_HEIGHT		(Settings.SupportHiRes ? SNES_HEIGHT_EXTENDED * 2 : SNES_HEIGHT_EXTENDED)
-
-#define SNES_MAX_NTSC_VCOUNTER  262
-#define SNES_MAX_PAL_VCOUNTER   312
-#define SNES_HCOUNTER_MAX	342
-#define SPC700_TO_65C816_RATIO	2
-#define AUTO_FRAMERATE		200
-
-// NTSC master clock signal 21.47727MHz
-// PPU: master clock / 4
-// 1 / PPU clock * 342 -> 63.695us
-// 63.695us / (1 / 3.579545MHz) -> 228 cycles per scanline
-// From Earth Worm Jim: APU executes an average of 65.14285714 cycles per
-// scanline giving an APU clock speed of 1.022731096MHz
-
-// PAL master clock signal 21.28137MHz
-// PPU: master clock / 4
-// 1 / PPU clock * 342 -> 64.281us
-// 64.281us / (1 / 3.546895MHz) -> 228 cycles per scanline.
-
-#define SNES_SCANLINE_TIME (63.695e-6)
-#define SNES_CLOCK_SPEED (3579545)
-
-//#define SNES_CLOCK_LEN (1.0 / SNES_CLOCK_SPEED)
-
-#define SNES_APUTIMER2_CYCLEx10000 ((uint32) 3355824)
-
-#ifdef VAR_CYCLES
-//#define SNES_CYCLES_PER_SCANLINE ((uint32) ((SNES_SCANLINE_TIME / SNES_CLOCK_LEN) * 6 + 0.5))
-#define SNES_CYCLES_PER_SCANLINE ((uint32) (228 * 6))
-
+#define STREAM					Stream *
+#define READ_STREAM(p, l, s)	(s)->read(p,l)
+#define WRITE_STREAM(p, l, s)	(s)->write(p,l)
+#define GETS_STREAM(p, l, s)	(s)->gets(p,l)
+#define GETC_STREAM(s)			(s)->get_char()
+#define OPEN_STREAM(f, m)		openStreamFromFSTREAM(f, m)
+#define REOPEN_STREAM(f, m)		reopenStreamFromFd(f, m)
+#define FIND_STREAM(s)			(s)->pos()
+#define REVERT_STREAM(s, o, p)	(s)->revert(p, o)
+#define CLOSE_STREAM(s)			(s)->closeStream()
 #else
-#define SNES_CYCLES_PER_SCANLINE ((uint32) (SNES_SCANLINE_TIME * SNES_CLOCK_SPEED + 0.5))
+#define STREAM					FSTREAM
+#define READ_STREAM(p, l, s)	READ_FSTREAM(p, l, s)
+#define WRITE_STREAM(p, l, s)	WRITE_FSTREAM(p, l, s)
+#define GETS_STREAM(p, l, s)	GETS_FSTREAM(p, l, s)
+#define GETC_STREAM(s)			GETC_FSTREAM(s)
+#define OPEN_STREAM(f, m)		OPEN_FSTREAM(f, m)
+#define REOPEN_STREAM(f, m)		REOPEN_FSTREAM(f, m)
+#define FIND_STREAM(s)			FIND_FSTREAM(s)
+#define REVERT_STREAM(s, o, p)	REVERT_FSTREAM(s, o, p)
+#define CLOSE_STREAM(s)			CLOSE_FSTREAM(s)
 #endif
 
-#define SNES_TR_MASK	    (1 << 4)
-#define SNES_TL_MASK	    (1 << 5)
-#define SNES_X_MASK	    (1 << 6)
-#define SNES_A_MASK	    (1 << 7)
-#define SNES_RIGHT_MASK	    (1 << 8)
-#define SNES_LEFT_MASK	    (1 << 9)
-#define SNES_DOWN_MASK	    (1 << 10)
-#define SNES_UP_MASK	    (1 << 11)
-#define SNES_START_MASK	    (1 << 12)
-#define SNES_SELECT_MASK    (1 << 13)
-#define SNES_Y_MASK	    (1 << 14)
-#define SNES_B_MASK	    (1 << 15)
+#define SNES_WIDTH					256
+#define SNES_HEIGHT					224
+#define SNES_HEIGHT_EXTENDED		239
+#define MAX_SNES_WIDTH				(SNES_WIDTH * 2)
+#define MAX_SNES_HEIGHT				(SNES_HEIGHT_EXTENDED * 2)
 
-enum {
-    SNES_MULTIPLAYER5,
-    SNES_JOYPAD,
-    SNES_MOUSE_SWAPPED,
-    SNES_MOUSE,
-    SNES_SUPERSCOPE,
-    SNES_MAX_CONTROLLER_OPTIONS
+#define	NTSC_MASTER_CLOCK			21477272.727272 // 21477272 + 8/11 exact
+#define	PAL_MASTER_CLOCK			21281370.0
+#define NTSC_PROGRESSIVE_FRAME_RATE	60.09881389744051
+#define NTSC_INTERLACED_FRAME_RATE	59.94005994
+#define PAL_PROGRESSIVE_FRAME_RATE	50.006977968
+
+
+#define SNES_MAX_NTSC_VCOUNTER		262
+#define SNES_MAX_PAL_VCOUNTER		312
+#define SNES_HCOUNTER_MAX			341
+
+#ifndef ALLOW_CPU_OVERCLOCK
+#define ONE_CYCLE					6
+#define SLOW_ONE_CYCLE				8
+#define TWO_CYCLES					12
+#else
+#define ONE_CYCLE      (Settings.OneClockCycle)
+#define SLOW_ONE_CYCLE (Settings.OneSlowClockCycle)
+#define TWO_CYCLES     (Settings.TwoClockCycles)
+#endif
+#define	ONE_DOT_CYCLE				4
+
+#define SNES_CYCLES_PER_SCANLINE	(SNES_HCOUNTER_MAX * ONE_DOT_CYCLE)
+#define SNES_SCANLINE_TIME			(SNES_CYCLES_PER_SCANLINE / NTSC_MASTER_CLOCK)
+
+#define SNES_WRAM_REFRESH_HC_v1		530
+#define SNES_WRAM_REFRESH_HC_v2		538
+#define SNES_WRAM_REFRESH_CYCLES	40
+
+#define SNES_HBLANK_START_HC		1096					// H=274
+#define	SNES_HDMA_START_HC			1106					// FIXME: not true
+#define	SNES_HBLANK_END_HC			4						// H=1
+#define	SNES_HDMA_INIT_HC			20						// FIXME: not true
+#define	SNES_RENDER_START_HC		(128 * ONE_DOT_CYCLE)	// FIXME: Snes9x renders a line at a time.
+
+#define SNES_TR_MASK		(1 <<  4)
+#define SNES_TL_MASK		(1 <<  5)
+#define SNES_X_MASK			(1 <<  6)
+#define SNES_A_MASK			(1 <<  7)
+#define SNES_RIGHT_MASK		(1 <<  8)
+#define SNES_LEFT_MASK		(1 <<  9)
+#define SNES_DOWN_MASK		(1 << 10)
+#define SNES_UP_MASK		(1 << 11)
+#define SNES_START_MASK		(1 << 12)
+#define SNES_SELECT_MASK	(1 << 13)
+#define SNES_Y_MASK			(1 << 14)
+#define SNES_B_MASK			(1 << 15)
+
+#define DEBUG_MODE_FLAG		(1 <<  0)	// debugger
+#define TRACE_FLAG			(1 <<  1)	// debugger
+#define SINGLE_STEP_FLAG	(1 <<  2)	// debugger
+#define BREAK_FLAG			(1 <<  3)	// debugger
+#define SCAN_KEYS_FLAG		(1 <<  4)	// CPU
+#define HALTED_FLAG			(1 << 12)	// APU
+#define FRAME_ADVANCE_FLAG	(1 <<  9)
+
+#define ROM_NAME_LEN	23
+#define AUTO_FRAMERATE	200
+
+struct SCPUState
+{
+	uint32	Flags;
+	int32	Cycles;
+	int32	PrevCycles;
+	int32	V_Counter;
+	uint8	*PCBase;
+	bool8	NMIPending;
+	bool8	IRQLine;
+	bool8	IRQTransition;
+	bool8	IRQLastState;
+	bool8	IRQExternal;
+	int32	IRQPending;
+	int32	MemSpeed;
+	int32	MemSpeedx2;
+	int32	FastROMSpeed;
+	bool8	InDMA;
+	bool8	InHDMA;
+	bool8	InDMAorHDMA;
+	bool8	InWRAMDMAorHDMA;
+	uint8	HDMARanInDMA;
+	int32	CurrentDMAorHDMAChannel;
+	uint8	WhichEvent;
+	int32	NextEvent;
+	bool8	WaitingForInterrupt;
+	uint32	AutoSaveTimer;
+	bool8	SRAMModified;
+#ifdef __PSP__
+	uint8	*WaitAddress;
+	uint8	*PCAtOpcodeStart;
+	bool8	BranchSkip;
+	bool8	NMIActive;
+	uint8	IRQActive;
+	int32	NMICycleCount;
+	int32	NMITriggerPoint;
+#endif
 };
 
-#define DEBUG_MODE_FLAG	    (1 << 0)
-#define TRACE_FLAG	    (1 << 1)
-#define SINGLE_STEP_FLAG    (1 << 2)
-#define BREAK_FLAG	    (1 << 3)
-#define SCAN_KEYS_FLAG	    (1 << 4)
-#define SAVE_SNAPSHOT_FLAG  (1 << 5)
-#define DELAYED_NMI_FLAG    (1 << 6)
-#define NMI_FLAG	    (1 << 7)
-#define PROCESS_SOUND_FLAG  (1 << 8)
-#define FRAME_ADVANCE_FLAG  (1 << 9)
-#define DELAYED_NMI_FLAG2   (1 << 10)
-#define IRQ_PENDING_FLAG    (1 << 11)
-#define HALTED_FLAG         (1 << 12)
-
-#ifdef VAR_CYCLES
-#define ONE_CYCLE 6
-#define SLOW_ONE_CYCLE 8
-#define TWO_CYCLES 12
-#else
-#define ONE_CYCLE 1
-#define SLOW_ONE_CYCLE 1
-#define TWO_CYCLES 2
-#endif
-
-
-#undef MEMMAP_BLOCK_SIZE
-#define MEMMAP_BLOCK_SIZE (0x1000)
-#undef MEMMAP_NUM_BLOCKS
-#define MEMMAP_NUM_BLOCKS (0x1000000 / MEMMAP_BLOCK_SIZE)
-
-struct SCPUState{
-    int32   Cycles;					//32
-    uint32  Flags;					//0
-
-    bool8   BranchSkip;				//4
-    bool8   NMIActive;				//5
-    bool8   IRQActive;				//6
-    bool8   WaitingForInterrupt;	//7
-
-    bool8   InDMA;					//8
-    uint8   WhichEvent;				//9
-	bool8  SRAMModified;			//10
-	bool8  BRKTriggered;			//11
-
-    uint8   *PC;					//12
-    uint8   *PCBase;				//16
-    uint8   *PCAtOpcodeStart;		//20
-    uint8   *WaitAddress;			//24
-
-    uint32  WaitCounter;			//28
-    int32   NextEvent;				//36
-    int32   V_Counter;				//40
-    int32   MemSpeed;				//44
-    int32   MemSpeedx2;				//48
-	int32   FastROMSpeed;			//52
-    uint32 AutoSaveTimer;    		//56
-    uint32 NMITriggerPoint;    		//60
-    uint32 NMICycleCount;			//64
-    uint32 IRQCycleCount;			//68
-
-    //struct SRegisters Regs;			//72
-
-    uint32	_ARM_asm_reserved_1;	//88  to stock current jmp table
-
-    bool8  TriedInterleavedMode2;	//92
-    bool8  _ARM_asm_padding1[3];	//93
-    bool8	APU_APUExecuting;		//122
-    bool8	_ARM_asm_padding2;		//123
-	
-    uint8*	Memory_Map;				//96
-    uint8*	Memory_WriteMap;		//100
-    uint8*	Memory_MemorySpeed;		//104
-    uint8*	Memory_BlockIsRAM;		//108
-    uint8*	Memory_SRAM;			//112
-    uint8*	Memory_BWRAM;			//116
-
-    uint32	_PALMSOS_R9;			//124
-    uint32	_PALMSOS_R10;    		//128
-    uint16	Memory_SRAMMask;		//120//NOT USE
-  									//132
-	
-	// Optimizations
-	uint8 **MemoryMap;
-    uint8 **MemoryWriteMap;
-    uint8 *MemorySpeed;
+enum
+{
+	HC_HBLANK_START_EVENT = 1,
+	HC_HDMA_START_EVENT   = 2,
+	HC_HCOUNTER_MAX_EVENT = 3,
+	HC_HDMA_INIT_EVENT    = 4,
+	HC_RENDER_EVENT       = 5,
+	HC_WRAM_REFRESH_EVENT = 6
 };
 
+enum
+{
+	IRQ_NONE        = 0x0,
+	IRQ_SET_FLAG    = 0x1,
+	IRQ_CLEAR_FLAG  = 0x2,
+	IRQ_TRIGGER_NMI = 0x4
+};
 
-#define HBLANK_START_EVENT 0
-#define HBLANK_END_EVENT 1
-#define HTIMER_BEFORE_EVENT 2
-#define HTIMER_AFTER_EVENT 3
-#define NO_EVENT 4
+struct STimings
+{
+	int32	H_Max_Master;
+	int32	H_Max;
+	int32	V_Max_Master;
+	int32	V_Max;
+	int32	HBlankStart;
+	int32	HBlankEnd;
+	int32	HDMAInit;
+	int32	HDMAStart;
+	int32	NMITriggerPos;
+	int32	NextIRQTimer;
+	int32	IRQTriggerCycles;
+	int32	WRAMRefreshPos;
+	int32	RenderPos;
+	bool8	InterlaceField;
+	int32	DMACPUSync;		// The cycles to synchronize DMA and CPU. Snes9x cannot emulate correctly.
+	int32	NMIDMADelay;	// The delay of NMI trigger after DMA transfers. Snes9x cannot emulate correctly.
+	int32	IRQFlagChanging;	// This value is just a hack.
+	int32	APUSpeedup;
+	bool8	APUAllowTimeOverflow;
+    int32   GSUCelDelay;
+};
 
-struct SSettings{
-    // CPU options
-    bool8  APUEnabled;
-    bool8  Shutdown;
-    uint8  SoundSkipMethod;
-#ifdef DEBUGGER
-	bool8  DisableIRQ;
+struct SSettings
+{
+	bool8	TraceDMA;
+	bool8	TraceHDMA;
+	bool8	TraceVRAM;
+	bool8	TraceUnknownRegisters;
+	bool8	TraceDSP;
+	bool8	TraceHCEvent;
+	bool8	TraceSMP;
+
+	bool8	SuperFX;
+	uint8	DSP;
+	bool8	SA1;
+	bool8	C4;
+	bool8	SDD1;
+	bool8	SPC7110;
+	bool8	SPC7110RTC;
+	bool8	OBC1;
+	uint8	SETA;
+	bool8	SRTC;
+	bool8	BS;
+	bool8	BSXItself;
+	bool8	BSXBootup;
+	bool8	MSU1;
+	bool8	MouseMaster;
+	bool8	SuperScopeMaster;
+	bool8	JustifierMaster;
+	bool8	MultiPlayer5Master;
+	bool8	MacsRifleMaster;
+
+	bool8	ForceLoROM;
+	bool8	ForceHiROM;
+	bool8	ForceHeader;
+	bool8	ForceNoHeader;
+	bool8	ForceInterleaved;
+	bool8	ForceInterleaved2;
+	bool8	ForceInterleaveGD24;
+	bool8	ForceNotInterleaved;
+	bool8	ForcePAL;
+	bool8	ForceNTSC;
+	bool8	PAL;
+	uint32	FrameTimePAL;
+	uint32	FrameTimeNTSC;
+	uint32	FrameTime;
+
+	bool8	SoundSync;
+	bool8	SixteenBitSound;
+	uint32	SoundPlaybackRate;
+	uint32	SoundInputRate;
+	bool8	Stereo;
+	bool8	ReverseStereo;
+	bool8	Mute;
+	bool8	DynamicRateControl;
+	int32	DynamicRateLimit; /* Multiplied by 1000 */
+	int32	InterpolationMethod;
+
+	bool8	Transparency;
+	uint8	BG_Forced;
+	bool8	DisableGraphicWindows;
+	uint16  ForcedBackdrop;
+
+	bool8	DisplayTime;
+	bool8	DisplayFrameRate;
+	bool8	DisplayWatchedAddresses;
+	bool8	DisplayPressedKeys;
+	bool8	DisplayMovieFrame;
+	bool	DisplayIndicators;
+	bool8	AutoDisplayMessages;
+	uint32	InitialInfoStringTimeout;
+	uint16	DisplayColor;
+	bool8	BilinearFilter;
+	bool	ShowOverscan;
+
+	bool8	Multi;
+	char	CartAName[PATH_MAX + 1];
+	char	CartBName[PATH_MAX + 1];
+
+	bool8	DisableGameSpecificHacks;
+	bool8	BlockInvalidVRAMAccessMaster;
+	bool8	BlockInvalidVRAMAccess;
+	int32	HDMATimingHack;
+
+	bool8	ForcedPause;
+	bool8	Paused;
+	bool8	StopEmulation;
+
+	uint32	SkipFrames;
+	uint32	TurboSkipFrames;
+	uint32	AutoMaxSkipFrames;
+	bool8	TurboMode;
+	uint32	HighSpeedSeek;
+	bool8	FrameAdvance;
+	bool8	Rewinding;
+
+	bool8	NetPlay;
+	bool8	NetPlayServer;
+	char	ServerName[128];
+	int		Port;
+
+	bool8	MovieTruncate;
+	bool8	MovieNotifyIgnored;
+	bool8	WrongMovieStateProtection;
+	bool8	DumpStreams;
+	int		DumpStreamsMaxFrames;
+
+	bool8	TakeScreenshot;
+	int8	StretchScreenshots;
+	bool8	SnapshotScreenshots;
+	char    InitialSnapshotFilename[PATH_MAX + 1];
+	bool8	FastSavestates;
+
+	bool8	ApplyCheats;
+	bool8	NoPatch;
+	bool8	IgnorePatchChecksum;
+	bool8	IsPatched;
+	int32	AutoSaveDelay;
+	bool8	DontSaveOopsSnapshot;
+	bool8	UpAndDown;
+
+    bool8   SeparateEchoBuffer;
+	uint32	SuperFXClockMultiplier;
+    int OverclockMode;
+	int OverclockExtraScanlines;
+	int	OneClockCycle;
+	int	OneSlowClockCycle;
+	int	TwoClockCycles;
+	int	MaxSpriteTilesPerLine;
+    bool8   DisableGSUCycleMode;
+
+#ifdef __PSP__
+	// Legacy / PSP-specific settings preserved during Phase 2-5 migration
+	bool8	APUEnabled;
+	bool8	NextAPUEnabled;
+	bool8	InterpolatedSound;
+	bool8	AltSampleDecode;
+	bool8	DisableSampleCaching;
+	bool8	DisableSoundEcho;
+	bool8	DisableMasterVolume;
+	bool8	SoundEnvelopeHeightReading;
+	uint32	SoundBufferSize;
+	uint32	SoundMixInterval;
+	int		SoundSkipMethod;
+	bool8	ThreadSound;
+	bool8	FixFrequency;
+	bool8	SixteenBit;
+	bool8	SupportHiRes;
+	bool8	BGLayering;
+	bool8	Mode7Interpolate;
+	bool8	SNESAdvanceHack;
+	bool8	Shutdown;
+	bool8	ShutdownMaster;
+	uint32	CyclesPercentage;
+	int32	H_Max;
+	int32	HBlankStart;
+	bool8	SwapJoypads;
+	bool8	JoystickEnabled;
+	bool8	Mouse;
+	bool8	MultiPlayer5;
+	bool8	SuperScope;
+	bool8	DisableHDMA;
+	bool8	DisableIRQ;
+	bool8	ForceNoSuperFX;
+	bool8	ForceSuperFX;
+	bool8	ForceNoTransparency;
+	bool8	ForceTransparency;
+	bool8	SDD1Pack;
+	bool8	WrestlemaniaArcade;
+	bool8	StarfoxHack;
+	bool8	Dezaemon;
+	bool8	StrikeGunnerOffsetHack;
+	bool8	DaffyDuck;
+	bool8	FakeMuteFix;
+	int		ControllerOption;
 #endif
-    
-    long   H_Max;
-    long   HBlankStart;
-    long   CyclesPercentage;
-    
-	bool8  Paused;
-    bool8  ForcedPause;
-    bool8  StopEmulation;
-    // Tracing options
-    bool8  TraceDMA;
 
-    bool8  TraceHDMA;
-    bool8  TraceVRAM;
-    bool8  TraceUnknownRegisters;
-    bool8  TraceDSP;
-
-    // Joystick options
-    bool8  SwapJoypads;
-    bool8  JoystickEnabled;
-    // ROM timing options (see also H_Max above)
-    bool8  ForcePAL;
-    bool8  ForceNTSC;
-
-    uint32 FrameTimePAL;
-    uint32 FrameTimeNTSC;
-    uint32 FrameTime;
-    uint32 SkipFrames;
-
-    bool8  PAL;
-    // ROM image options
-    bool8  ForceLoROM;
-    bool8  ForceHiROM;
-    bool8  ForceHeader;
-
-    bool8  ForceNoHeader;
-    bool8  ForceInterleaved;
-    bool8  ForceInterleaved2;
-    bool8  ForceNotInterleaved;
-
-    // Peripherial options
-    bool8  ForceSuperFX;
-    bool8  ForceNoSuperFX;
-    bool8  ForceDSP1;
-    bool8  ForceNoDSP1;
-
-    bool8  ForceSA1;
-    bool8  ForceNoSA1;
-    bool8  ForceC4;
-    bool8  ForceNoC4;
-
-    bool8  ForceSDD1;
-    bool8  ForceNoSDD1;
-    bool8  MultiPlayer5;
-    bool8  Mouse;
-
-    bool8  SuperScope;
-    bool8  SRTC;
-    bool8  ShutdownMaster;
-    bool8  MultiPlayer5Master;
-
-    uint32 ControllerOption;
-    
-    bool8  SuperScopeMaster;
-    bool8  MouseMaster;
-    bool8  SuperFX;
-    bool8  DSP1Master;
-
-    bool8  SA1;
-    bool8  C4;
-    bool8  SDD1;
-    bool8  SDD1Pack;
-
-	bool8  SPC7110;
-	bool8  SPC7110RTC;
-
-    // Sound options
-    uint32 SoundPlaybackRate;
-
-    bool8  TraceSoundDSP;
-    bool8  Stereo;
-    bool8  ReverseStereo;
-    bool8  SixteenBitSound;
-
-    int    SoundBufferSize;
-    int    SoundMixInterval;
-
-    bool8  SoundEnvelopeHeightReading;
-    bool8  DisableSoundEcho;
-    bool8  DisableSampleCaching;
-    bool8  DisableMasterVolume;
-
-    bool8  SoundSync;
-    bool8  InterpolatedSound;
-    bool8  ThreadSound;
-    bool8  Mute;
-	
-	bool8  FakeMuteFix;
-	
-    bool8  NextAPUEnabled;
-    uint8  AltSampleDecode;
-    bool8  FixFrequency;
-    // Graphics options
-    bool8  SixteenBit;
-
-    bool8  Transparency;
-    bool8  SupportHiRes;
-    bool8  Mode7Interpolate;
-    // SNES graphics options
-    bool8  BGLayering;
-
-    bool8  DisableGraphicWindows;
-    bool8  ForceTransparency;
-    bool8  ForceNoTransparency;
-    bool8  DisableHDMA;
-
-    bool8  DisplayFrameRate;
-    // Others
-    bool8  NetPlay;
-    bool8  NetPlayServer;
-    bool8  GlideEnable;
-
-    char   ServerName [128];
-    int    Port;
-
-    int32  AutoSaveDelay; // Time in seconds before S-RAM auto-saved if modified.
-    bool8  OpenGLEnable;
-    bool8  ApplyCheats;
-    bool8  TurboMode;
-	bool8  sp;
-	bool8  SNESAdvanceHack; //Check if a game has snesadvance.dat speedhacks
-	
-    uint32 TurboSkipFrames;
-    uint32 AutoMaxSkipFrames;
-    
-// Fixes for individual games
-    uint32 StrikeGunnerOffsetHack;
-
-    bool8  ChuckRock;
-    bool8  StarfoxHack;
-    bool8  WinterGold;
-    bool8  Dezaemon;
-
-    bool8  WrestlemaniaArcade;
-    bool8  BS;	// Japanese Satellite System games.
-	bool8  BSXItself;
-    bool8  DaffyDuck;
-
-    uint8  APURAMInitialValue;
-	uint8  sp2[3];
-
-	bool8  ForceInterleaveGD24;
-    
-#ifdef __WIN32__
-    int    SoundDriver;
-#endif
-
-	uint32 SkipFramesAuto;
 };
 
 struct SSNESGameFixes
 {
-    uint8 NeedInit0x2137;
-    uint8 umiharakawaseFix;
-    uint8 alienVSpredetorFix;
-    uint8 APU_OutPorts_ReturnValueFix;
-    uint8 Old_Read0x4200;
-    uint8 _0x213E_ReturnValue;
-    uint8 TouhaidenControllerFix;
-    uint8 SoundEnvelopeHeightReading2;
-    uint8 SRAMInitialValue;
-	uint8 Uniracers;
-	bool8 EchoOnlyOutput;
-	
-	// Additional game hacks
-	// Based on snes9x 3DS by bubble2k16
-	int    IRQCycleCount;           // Set the IRQCycleCount whenever an IRQ is triggered. Hack for Power Rangers Fighting Edition.
-    bool   AceONeraeHack;           // Hack the $2131 register to avoid FLUSH_REDRAW when not required.
-	
-    // Speed hacks on specific branch instructions.
-    // Based on snes9x 3DS by bubble2k16
-    // Main CPU
-    int     SpeedHackCount;
-    uint32  SpeedHackSNESAddress[8];        // SNES address up to 8 locations.
-    uint8*  SpeedHackAddress[8];            // Actual PSP address up to 8 locations.
-    int     SpeedHackOriginalBytes[8][4];   // Original bytes for comparison.
-    uint8   SpeedHackOriginalOpcode[8];     // Original opcode.
-    int     SpeedHackCycles[8];             // cycles to add
-
-    // SA1 CPU
-    int     SpeedHackSA1Count;
-    uint32  SpeedHackSA1SNESAddress[8];        	// SNES address up to 8 locations.
-    uint8*  SpeedHackSA1Address[8];            	// Actual PSP address up to 8 locations.
-	int     SpeedHackSA1OriginalBytes[8][4];   	// Original bytes for comparison.
-	uint8 	SpeedHackSA1OriginalOpcode[8]; 		// Original opcode.
-	
-};
-struct SICPU
-{
-    uint8  *Speed;
-    struct SOpcodes *S9xOpcodes;
-
-    uint8  _Carry;
-    uint8  _Zero;
-    uint8  _Negative;
-    uint8  _Overflow;
-
-    uint32 ShiftedPB;
-    uint32 ShiftedDB;
-
-	bool8  CPUExecuting;
-//    uint32 Frame;
-//    uint32 Scanline;
-#ifdef DEBUGGER
-    uint32 FrameAdvanceCount;
+	uint8	SRAMInitialValue;
+	uint8	Uniracers;
+#ifdef __PSP__
+	bool8	NeedInit0x2137;
+	uint8	_0x213E_ReturnValue;
+	bool8	umiharakawaseFix;
+	bool8	alienVSpredetorFix;
+	bool8	Old_Read0x4200;
+	bool8	TouhaidenControllerFix;
 #endif
 };
 
-struct SCPUPACK {
-	struct SRegisters Registers;// 16bytes
-	struct SCPUState CPU;		// 114  88bytes
-	uint8 _APUExecuting_Main_Counter;	
-	bool8 _IAPU_APUExecuting_Main;
-	struct SICPU ICPU;			// 21 24bytes
-	uint8 Setting_SA1;
-	uint8 sp[2];
-	int _apu_glob_cycles_Main;
-	int cpu_glob_cycles;
-	int old_cpu_cycles;
+enum
+{
+	PAUSE_NETPLAY_CONNECT		= (1 << 0),
+	PAUSE_TOGGLE_FULL_SCREEN	= (1 << 1),
+	PAUSE_EXIT					= (1 << 2),
+	PAUSE_MENU					= (1 << 3),
+	PAUSE_INACTIVE_WINDOW		= (1 << 4),
+	PAUSE_WINDOW_ICONISED		= (1 << 5),
+	PAUSE_RESTORE_GUI			= (1 << 6),
+	PAUSE_FREEZE_FILE			= (1 << 7)
 };
-#define Registers CPUPack.Registers
-#define CPU CPUPack.CPU
-#define ICPU CPUPack.ICPU
-#define cpu_glob_cycles CPUPack.cpu_glob_cycles
-#define old_cpu_cycles CPUPack.old_cpu_cycles
 
-START_EXTERN_C
-extern struct SSettings Settings;
-extern struct SSettings *SettingsUncached;
-//extern struct SCPUState CPU;
-extern struct SSNESGameFixes SNESGameFixes;
-extern char String [513];
+void S9xSetPause(uint32);
+void S9xClearPause(uint32);
+void S9xExit(void);
+void S9xMessage(int, int, const char *);
 
-extern struct SCPUPACK CPUPack;
-//#define CPUPack	((struct SCPUPACK*)0x10000)[0]
-void S9xExit ();
-void S9xMessage (int type, int number, const char *message);
-void S9xLoadSDD1Data ();
-END_EXTERN_C
+extern struct SSettings			Settings;
+extern struct SCPUState			CPU;
+extern struct STimings			Timings;
+extern struct SSNESGameFixes	SNESGameFixes;
+extern char						String[513];
 
-enum {
-    PAUSE_NETPLAY_CONNECT = (1 << 0),
-    PAUSE_TOGGLE_FULL_SCREEN = (1 << 1),
-    PAUSE_EXIT = (1 << 2),
-    PAUSE_MENU = (1 << 3),
-    PAUSE_INACTIVE_WINDOW = (1 << 4),
-    PAUSE_WINDOW_ICONISED = (1 << 5),
-    PAUSE_RESTORE_GUI = (1 << 6),
-    PAUSE_FREEZE_FILE = (1 << 7)
+#ifdef __PSP__
+enum
+{
+	SNES_JOYPAD = 0,
+	SNES_MOUSE,
+	SNES_SUPERSCOPE,
+	SNES_MULTIPLAYER5,
+	SNES_MOUSE_SWAPPED,
+	SNES_MAX_CONTROLLER_OPTIONS
 };
-void S9xSetPause (uint32 mask);
-void S9xClearPause (uint32 mask);
+uint32 S9xReadJoypad (int which1);
+void S9xNextController (void);
+#endif
 
-extern int debug_counts[];
-//#define INC_DEBUG_COUNT(i) debug_counts[i]++
-//#define SET_DEBUG_COUNT(i,a) debug_counts[i]=a
-#define INC_DEBUG_COUNT(i)
-#define SET_DEBUG_COUNT(i,a)
-
-#define SUBSCREEN_COLOUR_WINDOW           33
-#define MAINSCREEN_COLOUR_WINDOW          34
-#define FIXCOLORCOUNT_ON_NO_COLOUR_WINDOW 38
-#define FIXCOLORCOUNT_ON_COLOUR_WINDOW    39
-#define MAINCOLORCOUNT_CLIP               35
-#define MAINCOLORCOUNT_NO_CLIP            36
-#define PALETTE_CAHNGE_COUNT              37
-#define TRANCE_COUNT                      47
-#define NO_TRANCE_COUNT                   48
 #endif

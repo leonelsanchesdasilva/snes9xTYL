@@ -4,6 +4,8 @@
 #include "filer.h"
 #include "homehook.h"
 
+extern void S9xExit_C (void);
+
 #define TITLE_COL ((31)|(26<<5)|(31<<10))
 #define PATH_COL ((31)|(24<<5)|(28<<10))
 
@@ -511,14 +513,14 @@ int getFilePath(char *out,int can_exit) {
         if( readHomeButton() > 0 )
         {
         		if (inputBox(s9xTYL_msg[ASK_EXIT])) {
-        			S9xExit();
+        			S9xExit_C();
         		}
         }
 #else
         else if(new_pad & PSP_CTRL_LTRIGGER) {
         	if (new_pad & PSP_CTRL_RTRIGGER) {
         		if (inputBox(s9xTYL_msg[ASK_EXIT])) {
-        			S9xExit();
+        			S9xExit_C();
         		}
         	}
         }
@@ -789,7 +791,7 @@ int getNoExtFilePath(char *out,int can_exit) {
         else if(new_pad & PSP_CTRL_LTRIGGER) {
         	if (new_pad & PSP_CTRL_RTRIGGER) {
         		if (inputBox(s9xTYL_msg[ASK_EXIT])) {
-        			S9xExit();
+        			S9xExit_C();
         		}
         	}
         }

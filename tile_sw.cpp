@@ -7,6 +7,8 @@
 #include "gfx.h"
 #include "apu.h"
 
+#define VRAM Memory.VRAM
+
 // psp optimized by ruka. original yoyo
 
 typedef union

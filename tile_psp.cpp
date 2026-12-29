@@ -48,6 +48,8 @@
 #include "gfx.h"
 #include "tile_psp.h"
 
+#define VRAM Memory.VRAM
+
 //extern s32 realZ1,realZ2;
 extern int render_timestamp;
 

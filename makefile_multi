@@ -11,7 +11,7 @@ INCDIR = psp psp/me psp/openspc++ psp/adhoc danzeff
 CFLAGS = -march=allegrex -O2 -G0 -Wall -pipe -fcommon \
 	-fsingle-precision-constant -fpredictive-commoning -ffunction-sections -frename-registers -fno-gcse \
 	-finline-functions -finline-limit=20000 -falign-functions=64 -falign-loops=64 -fno-align-jumps -fno-align-labels \
-	-DFW3X -DPSP -D__PSP__ -DHAVE_STDINT_H -DHAVE_STRINGS_H -DEMUNAME_VERSION="\"$(EMUNAME_VERSION)\""
+	-DFW3X -DPSP -D__PSP__ -DHAVE_STDINT_H -DHAVE_STRINGS_H -DIOAPI_NO_64 -DEMUNAME_VERSION="\"$(EMUNAME_VERSION)\""
 LDFLAGS = -fwhole-program
 
 ifndef ME_ACTIVE
@@ -40,17 +40,17 @@ PSP_EBOOT_TITLE = $(EMUNAME_VERSION)
 PSP_EBOOT_ICON = data/icon0.png
  
 # Object files
-PSP_OBJECTS = apu.o apudebug.o c4.o c4emu.o cheats.o cheats2.o clip.o \
-	cpu.o cpuexec.o cpuops.o data.o debug.o dma.o dsp1.o \
+PSP_OBJECTS = apu.o apu/apu_bridge.o apu/apu_legacy.o apudebug.o bml.o bsx.o c4.o c4emu.o cheats.o cheats2.o clip.o conffile.o controls.o crosshairs.o \
+	cpu.o cpuexec.o cpuops.o data.o debug.o dma.o dsp.o dsp1.o dsp2.o dsp3.o dsp4.o fscompat.o \
 	fxdbg.o fxemu.o fxinst.o gfx_mode7.o gfx.o gfx_org.o gfx_psp.o gfx_psp_fix.o \
-	globals.o hwregisters.o loadzip.o memmap.o ppu.o sa1.o sa1cpu.o sdd1.o sdd1emu.o \
-	snapshot.o snes9x.o spc700.o spc7110.o srtc.o soundux.o \
-	tile.o tile_org.o tile_sw.o tile_psp.o unzip.o
+	globals.o loadzip.o memmap.o msu1.o obc1.o ppu.o sa1.o sa1cpu.o sdd1.o sdd1emu.o \
+	seta.o seta010.o seta011.o seta018.o sha256.o snapshot.o snes9x.o spc700.o spc7110.o srtc.o soundux.o stream.o \
+	tile.o tile_org.o tile_sw.o tile_psp.o unzip/unzip.o unzip/ioapi.o
 	#sound_mips.o snaporig.o 
 
 PLATFORMOBJ = psp/blitter.o psp/config.o psp/decrypt.o psp/filer.o \
 	psp/imageio.o psp/img_jpeg.o psp/math.o psp/menu.o psp/menu_fx.o \
-	psp/me/mem64.o psp/psp.o psp/psp_ui.o psp/psplib.o psp/pg.o psp/psp_msg.o
+	psp/me/mem64.o psp/psp.o psp/psp_port_stubs.o psp/psp_ui.o psp/psplib.o psp/pg.o psp/psp_msg.o
 
 MEOBJ =	psp/MediaEngine.o psp/mediaengineprx/me.o
 

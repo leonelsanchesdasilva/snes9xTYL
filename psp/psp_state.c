@@ -69,8 +69,6 @@ int os9x_load(const char *ext) {
   if (savefile) {
   	fclose(savefile);
 		S9xUnfreezeGame(save_filename);
-//		S9xInitUpdate();
-		S9xReschedule ();
 		return 1;
 	}
 	return 0;
@@ -96,8 +94,6 @@ int os9x_loadfname(const char *fname) {
   if (savefile) {
   	fclose(savefile);
 		S9xUnfreezeGame(fname);
-//		S9xInitUpdate();
-		S9xReschedule ();
 		return 1;
 	}
 	return 0;

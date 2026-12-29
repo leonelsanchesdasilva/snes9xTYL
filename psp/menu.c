@@ -33,7 +33,7 @@
 #include "snes9x.h"
 #include "cheats.h"
 #include <math.h>
-#include "unzip.h"
+#include "unzip/unzip.h"
 
 #include "os9xZ_openspc.h"
 
@@ -110,7 +110,8 @@ int menu_musicidx=-1;
 extern int os9x_vol_adjust;
 extern char os9x_viewfile_path[256];
 
-extern void S9xReset (void);
+extern void S9xReset_C (void);
+extern void S9xExit_C (void);
 
 extern void show_background(int mul,int add);
 extern unsigned long get_background_num();
@@ -308,7 +309,7 @@ static int menu_exitemu(char *mode){
 
 	if (!inputBox(s9xTYL_msg[ASK_EXIT])) return 0;
 	StopSoundThread();
-	S9xExit();
+	S9xExit_C();
 	return 1;
 }
 
@@ -368,7 +369,7 @@ static int menu_reset(char *mode){
 	if (mode) {mode[0]=0;return 0;}
 	if (!inputBox(s9xTYL_msg[MENU_GAME_CONFIRMRESET])) return 0;
 	if (!os9x_lowbat) os9x_savesram();
-  S9xReset();
+  S9xReset_C();
   return 1;
 }
 
@@ -1399,7 +1400,7 @@ static void menu_startmusic(){
 
 		menu_musiclen = unzinfo.uncompressed_size;
 		menu_musicdata = (char *)malloc(menu_musiclen);
-		unzReadCurrentFile(zip_file,(void*)menu_musicdata, menu_musiclen, NULL);
+		unzReadCurrentFile(zip_file,(void*)menu_musicdata, menu_musiclen);
     unzCloseCurrentFile (zip_file);
     unzClose (zip_file);
 
@@ -4141,7 +4142,7 @@ int root_menu(void) {
         {
 		if (inputBox(s9xTYL_msg[ASK_EXIT])) {
 			StopSoundThread();
-			S9xExit();
+			S9xExit_C();
 		}
         }
 #endif

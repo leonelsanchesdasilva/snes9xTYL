@@ -207,9 +207,9 @@ static void S9xSetByteFree (uint8 byte, uint32 address)
 
 void S9xInitCheatData ()
 {
-    Cheat.RAM = /*Memory.*/RAM;
-    Cheat.SRAM = ::SRAM;
-    Cheat.ROM_GLOBAL = /*Memory.*/ROM_GLOBAL;
+    Cheat.RAM = Memory.RAM;
+    Cheat.SRAM = Memory.SRAM;
+    Cheat.ROM_GLOBAL = Memory.FillRAM;
 }
 
 int S9xAddCheat (bool8 enable, bool8 save_current_value, uint32 address, uint8 byte)
@@ -257,7 +257,7 @@ void S9xRemoveCheat (uint32 which1)
 		uint32	address = Cheat.c[which1].address;
 
 		int		block = (address & 0xffffff) >> MEMMAP_SHIFT;
-		uint8	*ptr = Map[block];
+		uint8	*ptr = Memory.Map[block];
 
 		if (ptr >= (uint8 *) CMemory::MAP_LAST)
 			*(ptr + (address & 0xffff)) = Cheat.c[which1].saved_byte;
@@ -302,7 +302,7 @@ void S9xApplyCheat (uint32 which1)
 	}
 
 	int		block = (address & 0xffffff) >> MEMMAP_SHIFT;
-	uint8	*ptr = Map[block];
+	uint8	*ptr = Memory.Map[block];
 
 	if (ptr >= (uint8 *) CMemory::MAP_LAST)
 		*(ptr + (address & 0xffff)) = Cheat.c[which1].byte;

@@ -59,6 +59,10 @@
 #include "cheats.h"
 #include "tile.h"
 
+#define VRAM Memory.VRAM
+#define ROM_GLOBAL Memory.FillRAM
+static bool8 finishedFrame = false;
+
 
 extern unsigned char gammatab[10][32];
 extern uint32 os9x_gammavalue;

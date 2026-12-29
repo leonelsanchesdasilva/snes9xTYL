@@ -126,17 +126,13 @@ extern int g_debuginfo;
 	#include <time.h>
 	#include <math.h>*/
 	#include "psp/psp.h"
-	
+	#include <ctype.h>
 
 	#undef byte
 	#undef word
 	#undef dword
 	#undef qword
-	
-	#define islower(a) ((a>='a')&&(a<='z'))
-	#define isdigit(a) ((a>='0')&&(a<='9'))
-	#define isalpha(a) (((a>='0')&&(a<='9'))||((a>='0')&&(a<='9'))||((a>='A')&&(a<='Z')))
-	#define toupper(a) (islower(a)?a+'A'-'a':a)
+
 	#define _NEWPPU_
 	
 		
@@ -291,6 +287,15 @@ EXTERN_C void S9xGenerateSound ();
 #endif
 
 #define yo_rand rand
+
+#ifndef READ_WORD
+#define READ_WORD(s)		(*(uint8 *) (s) | (*((uint8 *) (s) + 1) << 8))
+#define READ_3WORD(s)		(*(uint8 *) (s) | (*((uint8 *) (s) + 1) << 8) | (*((uint8 *) (s) + 2) << 16))
+#define READ_DWORD(s)		(*(uint8 *) (s) | (*((uint8 *) (s) + 1) << 8) | (*((uint8 *) (s) + 2) << 16) | (*((uint8 *) (s) + 3) << 24))
+#define WRITE_WORD(s, d)	*(uint8 *) (s) = (uint8) (d), *((uint8 *) (s) + 1) = (uint8) ((d) >> 8)
+#define WRITE_3WORD(s, d)	*(uint8 *) (s) = (uint8) (d), *((uint8 *) (s) + 1) = (uint8) ((d) >> 8), *((uint8 *) (s) + 2) = (uint8) ((d) >> 16)
+#define WRITE_DWORD(s, d)	*(uint8 *) (s) = (uint8) (d), *((uint8 *) (s) + 1) = (uint8) ((d) >> 8), *((uint8 *) (s) + 2) = (uint8) ((d) >> 16), *((uint8 *) (s) + 3) = (uint8) ((d) >> 24)
+#endif
 //int yo_rand(void);
 
 

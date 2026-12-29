@@ -46,6 +46,8 @@
 #include "memmap.h"
 #include "ppu.h"
 
+#define ROM_GLOBAL Memory.FillRAM
+
 struct Band
 {
     uint32 Left;
@@ -783,7 +785,7 @@ void ComputeClipWindowsFix ()
 		{
 			if(pClip->Count[w]==0)
 			{
-				//�N���b�v�S�̂�
+				//クリップ全体へ
 				if(pClipFix->GroupCount[w]!=0)
 				{
 					int cf=pClipFix->GroupCount[w];
@@ -793,7 +795,7 @@ void ComputeClipWindowsFix ()
 					}
 					else
 					{
-						//�V���ɍ쐬
+						//新たに作成
 						copyed=true;
 						pClipFix->Count[w][cf]=1;
 						pClipFix->Start[w][cf]=startY;//pClipFix->End[w][cf-1];
@@ -822,7 +824,7 @@ void ComputeClipWindowsFix ()
 			}
 			else
 			{
-				//�ǉ�
+				//追加
 				copyed=true;
 
 				pClipFix->Count[w][cf]=pClip->Count[w];
@@ -865,7 +867,7 @@ void CreateClipWindowsFix ()
 		endY = PPUPack.PPU.ScreenHeight - 1;
 
 
-	//�V���ɍ쐬
+	//新たに作成
 	for (int w = 5; w >= 0; w--)
 	{
 		IPPU.ClipFix [0].Count[w][0]=1;

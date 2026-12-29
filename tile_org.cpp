@@ -46,6 +46,8 @@
 #include "gfx.h"
 #include "tile_org.h"
 
+#define VRAM Memory.VRAM
+
 extern uint32 HeadMask [4];
 extern uint32 TailMask [5];
 

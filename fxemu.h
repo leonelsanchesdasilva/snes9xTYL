@@ -142,7 +142,9 @@
 **********************************************************************************/
 
 #ifndef _FXEMU_H_
-#define _FXEMU_H_ 1
+#define _FXEMU_H_
+
+#define FX_MEMORY_32K_MIRRORS 0xC00000
 
 #include "port.h"
 
@@ -164,6 +166,10 @@ struct FxInit_s
 
 /* Reset the FxChip */
 extern void FxReset(struct FxInit_s *psFxInfo);
+#define FxInfo_s FxInit_s
+extern struct FxInit_s SuperFX;
+void S9xInitSuperFX (void);
+void S9xResetSuperFX (void);
 
 /* Execute until the next stop instruction */
 //extern int FxEmulate(uint32 nInstructions);

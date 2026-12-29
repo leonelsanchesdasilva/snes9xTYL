@@ -52,6 +52,10 @@ extern void tile_askforreset(s32 address);
 #define TILE_2BIT 0
 #define TILE_4BIT 1
 #define TILE_8BIT 2
+#define TILE_2BIT_EVEN 3
+#define TILE_2BIT_ODD  4
+#define TILE_4BIT_EVEN 5
+#define TILE_4BIT_ODD  6
 
 #define MAX_2BIT_TILES 4096
 #define MAX_4BIT_TILES 2048
@@ -90,12 +94,16 @@ struct InternalPPU {
     uint32 DisplayedRenderedFrameCount;
     uint32 SkippedFrames;
     uint32 FrameSkip;
-    uint8  *TileCache [3];
+    uint8  *TileCache [7];
     uint8  *TileCache8 [3];
-    uint8  *TileCached [3];
+    uint8  *TileCached [7];
     bool8  FirstVRAMRead;
     bool8  LatchedInterlace;
+    bool8  Interlace;
+    bool8  InterlaceOBJ;
     bool8  DoubleWidthPixels;
+    bool8  DoubleHeightPixels;
+    uint32 TotalEmulatedFrames;
     int    RenderedScreenHeight;
     int    RenderedScreenWidth;
     uint32 Red [256];
@@ -253,6 +261,15 @@ struct SPPU {
 
 	bool8  HTimerEnabled;
     uint8  Mosaic;
+    uint8  HDMA;
+    uint8  HDMAEnded;
+    int16  CentreXLatched;
+    int16  CentreYLatched;
+    int16  M7HOFSLatched;
+    int16  M7VOFSLatched;
+    uint8  RangeTimeOver;
+    uint16 GunVLatch;
+    uint16 GunHLatch;
 
 	short  HTimerPosition;
     bool8  BGMosaic [4];
@@ -292,39 +309,18 @@ struct SPPU {
  #define LOWBYTE 0
  #define HIGHBYTE 1
 #else
- 1#define LOWBYTE 1
+ #define LOWBYTE 1
  #define HIGHBYTE 0
 #endif
 
-struct SDMA {
-    bool8  TransferDirection;
-    bool8  AAddressFixed;
-    bool8  AAddressDecrement;
-    uint8  TransferMode;
-
-    uint16 AAddress;
-    uint16 Address;
-
-    uint8  ABank;
-    uint8  BAddress;
-
-    // General DMA only:
-    uint16 TransferBytes;
-
-    // H-DMA only:
-    uint16 IndirectAddress;
-    bool8  HDMAIndirectAddressing;
-    uint8  IndirectBank;
-
-    uint8  Repeat;
-    uint8  LineCount;
-    uint8  FirstLine;
-	uint8 sp;
-};
+#include "dma.h"
 
 START_EXTERN_C
 void S9xUpdateScreen ();
 void S9xResetPPU ();
+void S9xSoftResetPPU (void);
+void S9xUpdateIRQPositions (bool initial);
+void S9xDoAutoJoypad (void);
 void S9xFixColourBrightness ();
 void S9xUpdateJoypads ();
 void S9xProcessMouse(int which1);
@@ -335,6 +331,17 @@ uint8 S9xGetPPU (uint16 Address);
 void S9xSetCPU (uint8 Byte, uint16 Address);
 uint8 S9xGetCPU (uint16 Address);
 
+typedef struct
+{
+	uint8	_5C77;
+	uint8	_5C78;
+	uint8	_5A22;
+}	SnesModel;
+
+extern SnesModel	*Model;
+extern SnesModel	M1SNES;
+extern SnesModel	M2SNES;
+
 //#ifndef __GP32__
 void S9xInitC4 ();
 void S9xSetC4 (uint8 Byte, uint16 Address);
@@ -342,17 +349,13 @@ uint8 S9xGetC4 (uint16 Address);
 void S9xSetC4RAM (uint8 Byte, uint16 Address);
 uint8 S9xGetC4RAM (uint16 Address);
 //#endif
+extern struct SPPU PPU;
+extern struct InternalPPU IPPU;
 struct SPPUPACK{
-	struct SPPU PPU;
-	struct SDMA DMA [8];
-	struct InternalPPU IPPU;
+	struct SPPU &PPU;
+	struct InternalPPU &IPPU;
 };
 extern struct SPPUPACK PPUPack;
-#define DMA PPUPack.DMA
-#define IPPU PPUPack.IPPU
-//extern struct SPPU PPU;
-//extern struct SDMA DMA [8];
-//extern struct InternalPPU IPPU;
 //yoyo
 extern uint32 os9x_ColorsChanged;
 END_EXTERN_C
@@ -457,10 +460,10 @@ STATIC inline void REGISTER_2104 (uint8 byte)
     if (!(PPUPack.PPU.OAMFlip & 1))
 	PPUPack.PPU.OAMAddr++;
 
-    ROM_GLOBAL [0x2104] = byte;
+    Memory.FillRAM [0x2104] = byte;
 }
 
-#define COMPARE_WRITE_VRAM(addr, data) if (VRAM[(addr)] != data) { notEqual = true; VRAM[(addr)] = data; }
+#define COMPARE_WRITE_VRAM(addr, data) if (Memory.VRAM[(addr)] != data) { notEqual = true; Memory.VRAM[(addr)] = data; }
 
 STATIC inline void REGISTER_2118 (uint8 Byte)
 {
@@ -834,8 +837,8 @@ STATIC inline void REGISTER_2122(uint8 Byte)
 
 STATIC inline void REGISTER_2180(uint8 Byte)
 {
-    RAM[PPUPack.PPU.WRAM++] = Byte;
+    Memory.RAM[PPUPack.PPU.WRAM++] = Byte;
     PPUPack.PPU.WRAM &= 0x1FFFF;
-    ROM_GLOBAL [0x2180] = Byte;
+    Memory.FillRAM [0x2180] = Byte;
 }
 #endif

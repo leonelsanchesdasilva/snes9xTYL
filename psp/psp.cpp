@@ -92,6 +92,7 @@
 #include <ctype.h>
 #include <string.h>
 #include "snes9x.h"
+#include "fxemu.h"
 #include "memmap.h"
 #include "debug.h"
 #include "cpuexec.h"
@@ -1752,7 +1753,7 @@ const char *S9xGetFilename( const char *e )
 	char fname [_MAX_FNAME + 1];
 	char ext [_MAX_EXT + 1];
 
-	_splitpath (Memory.ROMFilename, drive, dir, fname, ext);
+	_splitpath (Memory.ROMFilename.c_str(), drive, dir, fname, ext);
 	_makepath (filename, drive, dir, fname, e);
 
 	return (filename);
@@ -1769,7 +1770,7 @@ const char *S9xGetSaveFilename( const char *e ) {
 
 	src = SaveDir;
 	while(*src) *dst++ = *src++;
-	src = strrchr(Memory.ROMFilename, '/');
+	src = strrchr(Memory.ROMFilename.c_str(), '/');
 	p = strrchr(src, '.');
 	while(src < p) *dst++ = *src++;
 	src = e;
@@ -2194,8 +2195,7 @@ extern "C" {
 
 #include "psp_utils.c"
 
-
-
+}
 
 ////////////////////////////////////////////////////////////////////////////////////////
 //
@@ -2233,7 +2233,7 @@ void S9xProcessEvents( bool8 block ) {
 				save_settings();
 				
 				if (Settings.SuperFX)
-					S9xResetSuperFX (false);
+					S9xResetSuperFX ();
 			}
 		}
 		if ((in_emu==1)&&os9x_netplay&&os9x_getnewfile) {
@@ -2400,6 +2400,8 @@ void S9xProcessEvents( bool8 block ) {
 	}
 	os9x_specialaction_old=os9x_specialaction;
 }
+
+extern "C" {
 
 ////////////////////////////////////////////////////////////////////////////////////////
 //
@@ -3495,35 +3497,7 @@ static void (*S9x_Current_Main_Loop)();
 
 static void setup_Main_Loops()
 {
-	// If we have harcoded speedhacks then apply them every frame before s9xMainLoop.
-	//
-	if (SNESGameFixes.SpeedHackCount || SNESGameFixes.SpeedHackSA1Count)
-		S9x_Current_Main_Loop = &ApplySpeedHackPatches;
-	else
-		S9x_Current_Main_Loop = &S9xMainLoop;
-	
-	// This is a modification inspired on CATSFC.
-	// The emulator selects a Main Loop based on the chip used by game.
-	// This avoids the constant Settings.SA1 and Settings.SuperFX checks on S9xMainLoop.
-	//
-	
-	if (Settings.SA1)
-	{
-		S9x_Current_Main_Loop_cpuexec = &S9xMainLoop_SA1_APU;
-		S9x_Current_HBLANK_END_EVENT = &S9xDoHBlankProcessing_HBLANK_END_EVENT_SA1;
-	}
-	else
-	{
-		S9x_Current_Main_Loop_cpuexec = &S9xMainLoop_NoSA1_APU;
-		if (Settings.SuperFX)
-		{
-			S9xResetSuperFX (false);
-			S9x_Current_HBLANK_END_EVENT = &S9xDoHBlankProcessing_HBLANK_END_EVENT_SFX;
-		}
-		else
-			S9x_Current_HBLANK_END_EVENT = &S9xDoHBlankProcessing_HBLANK_END_EVENT;
-	}
-
+	S9x_Current_Main_Loop = &S9xMainLoop;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////

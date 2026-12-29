@@ -9,6 +9,9 @@
 #include "cheats.h"
 #include "tile.h"
 
+#define VRAM Memory.VRAM
+#define ROM_GLOBAL Memory.FillRAM
+
 #define M7 19
 
 #define RENDER_BACKGROUND_MODE7NEW_PHASE2(TYPE,FUNC,PITCH) \
