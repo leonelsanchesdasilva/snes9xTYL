@@ -302,3 +302,46 @@ Identified from open issues at [snes9xgit/snes9x](https://github.com/snes9xgit/s
 - [ ] **#455** ([upstream#455](https://github.com/snes9xgit/snes9x/issues/455)): *Dezaemon BSX* — loading savestates resets the game.
 - [ ] **#411** ([upstream#411](https://github.com/snes9xgit/snes9x/issues/411)): Save state continuity problems across save/load/save cycles (`src/snapshot.cpp`).
 - [ ] **#218** ([upstream#218](https://github.com/snes9xgit/snes9x/issues/218)): Option to ignore `.bps` patch checksum (`src/memmap.cpp`).
+---
+
+## Legacy PSP Dev Notes & Todo (from `snes.txt`)
+
+### Completed PSP Milestones (`[FIX]` / `[NEW]`)
+- [x] **FIX**: PSP accelerated rendering fixed
+- [x] **FIX**: Fixed crashing bug with mosaic effects & PSP accelerated modes
+- [x] **FIX**: Fixed sleep/resume freeze
+- [x] **NEW**: SNES BRR decoding in MIPS assembly
+- [x] **NEW**: SNES CPU/HDMA optimization
+- [x] **NEW**: PPU optimization (FF6 playable)
+- [x] **NEW**: Implement `snesadvance` speedhacks
+- [x] **NEW**: GUI cosmetic enhancements & fixes (correct time, etc.)
+- [x] **NEW**: New PPU hacks mode to speed up emulation
+- [x] **NEW**: Autosave SRAM shortly after modification (~1 second)
+- [x] **NEW**: Auto savestate every *n* minutes
+- [x] **NEW**: Import savestate from uoSnes9x or ZSNES
+- [x] **NEW**: Help (press Triangle on a menu option)
+- [x] **NEW**: Started internationalization (English, French, Japanese) for menu help
+- [x] **NEW**: Disable saving features when battery is too low (avoid Memory Stick corruption)
+- [x] **NEW**: Mode 7 hack to speed up rendering
+- [x] **NEW**: Option to render PAL games as NTSC (remove bottom black border)
+- [x] **NEW**: Per-game settings
+- [x] **NEW**: Configurable inputs
+
+### Planned Features & Notes
+- [x] SPC player
+- [x] Adhoc network support
+- [ ] Infrastructure network support
+- [ ] Animated savestate
+- [ ] Better GUI
+- [x] Autofire
+- [x] Configurable input
+- [x] Speed hacks
+- [ ] Faster hardware rendering (1-pass mode, logging every PPU event)
+- [x] Per-game settings
+
+### Technical Notes & Rendering Investigation (YoyoFR)
+- [ ] Log fixed-colour changes and redraw only main/BG; check if same is possible for clipping windows (`logger les chgts de fixed col et refaire la main le bg! => possible pour clipping win ?`).
+- [ ] Shared port notes (`gp32`, `ljp`, etc.): extend SNES SRAM area (`sram & srtc`), `MAX_DIR 1 => 10`, `MAX_EXT => 10`, PPU `$2132` fixedcolour optimization in `ppu.cpp`, dynamic `malloc(24000 * sizeof(int))` for `echo` and audio buffers, ASM sound decode `method2 => method2loop` jump fix.
+- [ ] Track which BGs/OBJs are actually affected by `S9xUpdateScreen` calls and skip unchanged BGs (identical scroll, no add/sub property change); log `screenupdate` triggers and defer work.
+- [ ] Investigate subscreen copy into mainscreen when colour window is mainscreen-only or differs between subscreen and mainscreen.
+- [ ] Investigate cause of flickering on certain sprites; verify colour window logic in mainscreen; add scrolling at startup with the warning message.
