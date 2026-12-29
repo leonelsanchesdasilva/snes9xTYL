@@ -1,4 +1,8 @@
-TARGET = snes9xTYL
+OUT_DIR = out
+RELEASE_DIR = Releases
+$(shell mkdir -p $(OUT_DIR) $(RELEASE_DIR))
+
+TARGET = $(OUT_DIR)/snes9xTYL
 
 ifdef ME_ACTIVE
 EMUNAME_VERSION = Snes9xTYLme Mod 180404
@@ -33,11 +37,13 @@ LIBS = -ljpeg -lpng -lz -lstdc++ \
 	-lpspusb -lpspusbstor
 
 
-EXTRA_TARGETS = EBOOT.PBP
+EXTRA_TARGETS = $(PSP_EBOOT)
 
 # use my own target - thx to zelurker for pointing this to me in neocdpsp ;-)
 PSP_EBOOT_TITLE = $(EMUNAME_VERSION)
 PSP_EBOOT_ICON = data/icon0.png
+PSP_EBOOT_SFO = $(OUT_DIR)/PARAM.SFO
+PSP_EBOOT = $(RELEASE_DIR)/EBOOT.PBP
  
 # Object files
 PSP_OBJECTS = apudebug.o bml.o bsx.o c4.o c4emu.o cheats.o cheats2.o clip.o conffile.o controls.o crosshairs.o \
@@ -98,11 +104,29 @@ endif
 
 CFLAGS += -DNOKERNEL
 
+OBJS := $(addprefix $(OUT_DIR)/,$(OBJS))
+
 # Rules to make libraries
 
 
 PSPSDK = $(shell psp-config --pspsdk-path)
 include $(PSPSDK)/lib/build.mak
 
+$(OUT_DIR)/%.o: %.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(OUT_DIR)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(OUT_DIR)/%.o: %.S
+	@mkdir -p $(dir $@)
+	$(CC) $(ASFLAGS) -c $< -o $@
+
+$(OUT_DIR)/%.o: %.s
+	@mkdir -p $(dir $@)
+	$(CC) $(ASFLAGS) -c $< -o $@
+
 clean:
-OBJS += $(MEOBJ) $(NETOBJ) $(HOMEHOOKOBJ)
+OBJS += $(addprefix $(OUT_DIR)/,$(MEOBJ) $(NETOBJ) $(HOMEHOOKOBJ))

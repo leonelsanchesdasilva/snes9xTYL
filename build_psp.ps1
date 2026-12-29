@@ -21,7 +21,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 if ($Run -and $Target -ne "clean") {
-    $eb = Join-Path $PSScriptRoot "EBOOT.PBP"
+    $eb = Join-Path $PSScriptRoot "Releases\EBOOT.PBP"
     if (-not (Test-Path $eb)) {
         throw "EBOOT.PBP not found at $eb"
     }
