@@ -797,6 +797,9 @@ static void S9xDeinterleaveType1 (int size, uint8 *base)
 	uint8	blocks[256];
 	int		nblocks = size >> 16;
 
+	if (nblocks <= 0 || nblocks > 128)
+		return;
+
 	for (int i = 0; i < nblocks; i++)
 	{
 		blocks[i * 2] = i + nblocks;
@@ -836,6 +839,9 @@ static void S9xDeinterleaveType2 (int size, uint8 *base)
 	uint8	blocks[256];
 	int		nblocks = size >> 16;
 	int		step = 64;
+
+	if (nblocks <= 0)
+		return;
 
 	while (nblocks <= step)
 		step >>= 1;

@@ -38,6 +38,7 @@ bool8 LoadZip (const char *zipname, uint32 *TotalFileSize, uint8 *buffer,
 	{
 		char	name[132];
 		unzGetCurrentFileInfo(file, &info, name, 128, NULL, 0, NULL, 0);
+		name[127] = '\0';
 
 		if (info.uncompressed_size > CMemory::MAX_ROM_SIZE + 512)
 		{
@@ -91,6 +92,7 @@ bool8 LoadZip (const char *zipname, uint32 *TotalFileSize, uint8 *buffer,
 
 	unzLocateFile(file, filename, 0);
 	unzGetCurrentFileInfo(file, &info, filename, 128, NULL, 0, NULL, 0);
+	filename[127] = '\0';
 
 	if (unzOpenCurrentFile(file) != UNZ_OK)
 	{
@@ -160,6 +162,7 @@ bool8 LoadZip (const char *zipname, uint32 *TotalFileSize, uint8 *buffer,
 				unzGetCurrentFileInfo(file, &info, filename, 128, NULL, 0, NULL, 0) != UNZ_OK ||
 				unzOpenCurrentFile(file) != UNZ_OK)
 				break;
+			filename[127] = '\0';
 		}
 	} while (more);
 
