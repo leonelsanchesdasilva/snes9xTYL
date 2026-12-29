@@ -156,6 +156,18 @@ extern int g_debuginfo;
 //#define PIXEL_FORMAT BGR444
 #undef GFX_MULTI_FORMAT
 
+#ifdef HAVE_STDINT_H
+#include <stdint.h>
+#endif
+
+#if defined(__GNUC__)
+#define alwaysinline inline __attribute__((always_inline))
+#define RIGHTSHIFT_int8_IS_SAR
+#define RIGHTSHIFT_int16_IS_SAR
+#define RIGHTSHIFT_int32_IS_SAR
+#else
+#define alwaysinline inline
+#endif
 
 #ifndef snes9x_types_defined
 #define snes9x_types_defined
@@ -171,6 +183,11 @@ extern int g_debuginfo;
 #define uint32 u32
 #define int64 s64
 #define uint64 u64
+#ifdef HAVE_STDINT_H
+typedef intptr_t pint;
+#else
+typedef size_t pint;
+#endif
 
 
 #include "pixform.h"
