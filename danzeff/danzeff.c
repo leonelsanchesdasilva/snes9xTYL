@@ -1,4 +1,5 @@
 #include "danzeff.h"
+#include <string.h>
 
 // headerfiles needed for the GU version
 #ifdef DANZEFF_SCEGU

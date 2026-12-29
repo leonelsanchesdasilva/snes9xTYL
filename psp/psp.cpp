@@ -209,10 +209,10 @@ u16 *clut256;
 int swap_buf;
 
 
-static struct timeval next1 = { 0, 0 };
-static struct timeval next1_autofs = { 0, 0 };
+static SceKernelTimeval next1 = { 0, 0 };
+static SceKernelTimeval next1_autofs = { 0, 0 };
 
-static struct timeval os9x_autosavetimer_tv = {0,0};
+static SceKernelTimeval os9x_autosavetimer_tv = {0,0};
 
 int os9x_load(const char *ext);
 int os9x_remove(const char *ext);
@@ -340,7 +340,7 @@ int in_emu;
 
 /*******************************/
 
-static struct timeval	s_tvStart;
+static SceKernelTimeval	s_tvStart;
 static int				s_iFrame,s_iFrameAuto,s_iFrameReal;
 int				s_TotalFrame;
 
@@ -1637,7 +1637,7 @@ uint32 S9xReadJoypad( int which1 ) {
 void S9xSyncSpeed()
 {
 	static int waited=1;
-	struct timeval now;
+	SceKernelTimeval now;
 
 	s_TotalFrame++;
 
@@ -1883,7 +1883,7 @@ static void after_pause(){
 ////////////////////////////////////////////////////////////////////////////////////////
 // Ge Callback
 ////////////////////////////////////////////////////////////////////////////////////////
-struct timeval	now;
+SceKernelTimeval	now;
 	unsigned long long	diff;
 	static int fps_val=0;
 	static int real_fps_val=0;
@@ -2383,7 +2383,7 @@ void S9xProcessEvents( bool8 block ) {
 		after_pause();
 	}
 	if (os9x_autosavetimer) {
-		struct timeval now;
+		SceKernelTimeval now;
 		int diff;
 		sceKernelLibcGettimeofday( &now, 0 );
 		diff  = (now.tv_sec - os9x_autosavetimer_tv.tv_sec) * 1000000 + now.tv_usec - os9x_autosavetimer_tv.tv_usec;

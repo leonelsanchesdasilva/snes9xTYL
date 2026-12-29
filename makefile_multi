@@ -6,9 +6,9 @@ else
 EMUNAME_VERSION = Snes9xTYLcm Mod 180404
 endif
 
-INCDIR = psp psp/me psp/openspc++ psp/adhoc zlib danzeff
+INCDIR = psp psp/me psp/openspc++ psp/adhoc danzeff
 
-CFLAGS = -march=allegrex -O2 -G0 -Wall -pipe \
+CFLAGS = -march=allegrex -O2 -G0 -Wall -pipe -fcommon \
 	-fsingle-precision-constant -fpredictive-commoning -ffunction-sections -frename-registers -fno-gcse \
 	-finline-functions -finline-limit=20000 -falign-functions=64 -falign-loops=64 -fno-align-jumps -fno-align-labels \
 	-DFW3X -DPSP -D__PSP__ -DEMUNAME_VERSION="\"$(EMUNAME_VERSION)\""
@@ -27,7 +27,7 @@ PSP_FW_VERSION = 371
 CXXFLAGS = $(CFLAGS) -fno-exceptions -fno-rtti
 ASFLAGS = $(CFLAGS) -c
 
-LIBS = -ljpeg -lpng -lstdc++ \
+LIBS = -ljpeg -lpng -lz -lstdc++ \
 	-lpspaudio -lpsppower -lpsputility -lpspwlan -lpspkubridge \
 	-lpspgum_vfpu -lpspvfpu -lpspgu \
 	-lpspusb -lpspusbstor
@@ -66,7 +66,7 @@ ZLIBOBJ = zlib/adler32.o zlib/compress.o zlib/crc32.o zlib/gzio.o \
 
 DANZOBJ = danzeff/danzeff.o
 
-OBJS = $(PLATFORMOBJ) $(PSP_OBJECTS) $(ZLIBOBJ) $(SPCOBJ) $(DANZOBJ)
+OBJS = $(PLATFORMOBJ) $(PSP_OBJECTS) $(SPCOBJ) $(DANZOBJ)
 
 ifdef ME_ACTIVE
 INCDIR += psp/mediaengineprx

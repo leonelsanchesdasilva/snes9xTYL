@@ -696,7 +696,13 @@ time_t time(time_t *tm){
 }
 
 int gettimeofday(struct timeval *__p, struct timezone *__z){
-	return sceKernelLibcGettimeofday(__p,__z);
+	SceKernelTimeval ktv;
+	int ret = sceKernelLibcGettimeofday(&ktv, __z);
+	if (__p && ret >= 0) {
+		__p->tv_sec = ktv.tv_sec;
+		__p->tv_usec = ktv.tv_usec;
+	}
+	return ret;
 }
 
 int isatty (int fd){
@@ -721,13 +727,13 @@ _raise (){
 
 
 
-static struct timeval s_analyze;
+static SceKernelTimeval s_analyze;
 void StartAnalyze(){
 	sceKernelLibcGettimeofday( &s_analyze, 0 );
 }
 
 void StopAnalyze(){
-	struct timeval now;
+	SceKernelTimeval now;
 	int		diff;
 
 	sceKernelLibcGettimeofday( &now, 0 );
