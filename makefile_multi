@@ -42,7 +42,7 @@ EXTRA_TARGETS = $(PSP_EBOOT)
 
 # use my own target - thx to zelurker for pointing this to me in neocdpsp ;-)
 PSP_EBOOT_TITLE = $(EMUNAME_VERSION)
-PSP_EBOOT_ICON = data/icon0.png
+PSP_EBOOT_ICON = $(SRC_DIR)/data/icon0.png
 PSP_EBOOT_SFO = $(OUT_DIR)/PARAM.SFO
 PSP_EBOOT = $(RELEASE_DIR)/EBOOT.PBP
  
