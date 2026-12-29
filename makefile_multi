@@ -42,10 +42,10 @@ PSP_EBOOT_ICON = data/icon0.png
 # Object files
 PSP_OBJECTS = apudebug.o bml.o bsx.o c4.o c4emu.o cheats.o cheats2.o clip.o conffile.o controls.o crosshairs.o \
 	cpu.o cpuexec.o cpuops.o data.o debug.o dma.o dsp.o dsp1.o dsp2.o dsp3.o dsp4.o fscompat.o \
-	fxdbg.o fxemu.o fxinst.o gfx_mode7.o gfx.o gfx_org.o gfx_psp.o gfx_psp_fix.o \
-	globals.o loadzip.o memmap.o msu1.o obc1.o ppu.o sa1.o sa1cpu.o sdd1.o sdd1emu.o \
+	fxdbg.o fxemu.o fxinst.o gfx_mode7.o gfx.o gfx_psp.o gfx_psp_fix.o \
+	globals.o loadzip.o memmap.o msu1.o obc1.o ppu.o sa1.o sa1cpu.o screenshot.o sdd1.o sdd1emu.o \
 	seta.o seta010.o seta011.o seta018.o sha256.o snapshot.o snes9x.o spc7110.o srtc.o stream.o \
-	tile.o tile_org.o tile_sw.o tile_psp.o unzip/unzip.o unzip/ioapi.o
+	tile.o tileimpl-h2x1.o tileimpl-n1x1.o tileimpl-n2x1.o tile_psp.o unzip/unzip.o unzip/ioapi.o
 
 ifdef ME_ACTIVE
 PSP_OBJECTS += apu.o apu/apu_bridge.o apu/apu_legacy.o spc700.o soundux.o

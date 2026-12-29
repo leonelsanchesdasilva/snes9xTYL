@@ -1,3007 +1,2219 @@
-#define PSP_GU_RENDER_MIN_UPDATED_LINES 4
-/*
- * Snes9x - Portable Super Nintendo Entertainment System (TM) emulator.
- *
- * (c) Copyright 1996 - 2001 Gary Henderson (gary.henderson@ntlworld.com) and
- *                           Jerremy Koot (jkoot@snes9x.com)
- *
- * Super FX C emulator code 
- * (c) Copyright 1997 - 1999 Ivar (ivar@snes9x.com) and
- *                           Gary Henderson.
- * Super FX assembler emulator code (c) Copyright 1998 zsKnight and _Demo_.
- *
- * DSP1 emulator code (c) Copyright 1998 Ivar, _Demo_ and Gary Henderson.
- * C4 asm and some C emulation code (c) Copyright 2000 zsKnight and _Demo_.
- * C4 C code (c) Copyright 2001 Gary Henderson (gary.henderson@ntlworld.com).
- *
- * DOS port code contains the works of other authors. See headers in
- * individual files.
- *
- * Snes9x homepage: http://www.snes9x.com
- *
- * Permission to use, copy, modify and distribute Snes9x in both binary and
- * source form, for non-commercial purposes, is hereby granted without fee,
- * providing that this license information and copyright notice appear with
- * all copies and any derived work.
- *
- * This software is provided 'as-is', without any express or implied
- * warranty. In no event shall the authors be held liable for any damages
- * arising from the use of this software.
- *
- * Snes9x is freeware for PERSONAL USE only. Commercial users should
- * seek permission of the copyright holders first. Commercial use includes
- * charging money for Snes9x or software derived from Snes9x.
- *
- * The copyright holders request that bug fixes and improvements to the code
- * should be forwarded to them so everyone can benefit from the modifications
- * in future versions.
- *
- * Super NES and Super Nintendo Entertainment System are trademarks of
- * Nintendo Co., Limited and its subsidiary companies.
- */
- 
-
-
-#define _TRANSP_SUPPORT_ 
-
-#define OLD_COLOUR_BLENDING
-
-//#include <tapwave.h>
+/*****************************************************************************\
+     Snes9x - Portable Super Nintendo Entertainment System (TM) emulator.
+                This file is licensed under the Snes9x License.
+   For further information, consult the LICENSE file in the root directory.
+\*****************************************************************************/
 
 #include "snes9x.h"
-
-#include "memmap.h"
 #include "ppu.h"
-#include "cpuexec.h"
-#include "display.h"
-#include "gfx.h"
-#include "apu.h"
-#include "cheats.h"
 #include "tile.h"
+#include "controls.h"
+#include "crosshairs.h"
+#include "cheats.h"
+#include "movie.h"
+#include "screenshot.h"
+#include "display.h"
 
-#define VRAM Memory.VRAM
-#define ROM_GLOBAL Memory.FillRAM
-static bool8 finishedFrame = false;
+extern struct SCheatData		Cheat;
+extern struct SLineData			LineData[240];
+extern struct SLineMatrixData	LineMatrixData[240];
+
+void S9xComputeClipWindows (void);
+#ifdef __PSP__
+extern void pspS9xUpdateScreen (void);
+extern void pspS9xUpdateScreenFix (void);
+#endif
+
+void (*S9xCustomDisplayString) (const char *, int, int, bool, int) = NULL;
+
+static void SetupOBJ (void);
+static void DrawOBJS (int);
+static void DisplayTime (void);
+static void DisplayFrameRate (void);
+static void DisplayPressedKeys (void);
+static void DisplayWatchedAddresses (void);
+static void DisplayStringFromBottom (const char *, int, int, bool);
+static void DrawBackground (int, uint8, uint8);
+static void DrawBackgroundMosaic (int, uint8, uint8);
+static void DrawBackgroundOffset (int, uint8, uint8, int);
+static void DrawBackgroundOffsetMosaic (int, uint8, uint8, int);
+static inline void DrawBackgroundMode7 (int, void (*DrawMath) (uint32, uint32, int), void (*DrawNomath) (uint32, uint32, int), int);
+static inline void DrawBackdrop (void);
+static inline void RenderScreen (bool8);
+static uint16 get_crosshair_color (uint8);
+static void S9xDisplayStringType (const char *, int, int, bool, int);
+
+#define TILE_PLUS(t, x)	(((t) & 0xfc00) | ((t + x) & 0x3ff))
 
 
-extern unsigned char gammatab[10][32];
-extern uint32 os9x_gammavalue;
-
-extern int os9x_BG0,os9x_BG1,os9x_BG2,os9x_BG3,os9x_OBJ,os9x_easy;
-extern int os9x_renderingpass,os9x_render;
-
-/*extern "C" void asmClearScreenFast16(uint8 *scr,uint32 starty,uint32 endy,uint32 back);
-extern "C" void asmClearScreenFast8(uint8 *scr,uint32 starty,uint32 endy,uint32 back);
-extern "C" void asmClearBufferFast32_16(uint8 *buf,uint32 val,uint32 size);*/
-inline void asmClearBufferFast32_16(uint8 *buf,uint32 val,uint32 size)
+bool8 S9xGraphicsInit (void)
 {
-	for (;size;size--)
-		*buf++=val;
-}
-inline void asmClearScreenFast16(uint8 *scr,uint32 starty,uint32 endy,uint32 back)
-{
-	int sizey=endy-starty+1;
-	uint32 *p=(uint32*)(scr+starty*256*2);
-	for (int i=(sizey*256*2>>2);i;i--)
-		*p++=back;
-}
-inline void asmClearScreenFast8(uint8 *scr,uint32 starty,uint32 endy,uint32 back)
-{
-	int sizey=endy-starty+1;
-	uint32 *p=(uint32*)(scr+starty*256);
-	for (int i=(sizey*256>>2);i;i--)
-		*p++=back;
+	S9xInitTileRenderer();
+	memset(BlackColourMap, 0, 256 * sizeof(uint16));
 
-}
+	IPPU.OBJChanged = TRUE;
+	Settings.BG_Forced = 0;
+	Settings.ForcedBackdrop = 0;
+	S9xFixColourBrightness();
+	S9xBuildDirectColourMaps();
 
+	GFX.ScreenBuffer.resize(MAX_SNES_WIDTH * (MAX_SNES_HEIGHT + 64));
+	GFX.Screen = &GFX.ScreenBuffer[GFX.RealPPL * 32];
+	GFX.ZERO = (uint16 *) malloc(sizeof(uint16) * 0x10000);
+	GFX.SubScreen  = (uint16 *) malloc(GFX.ScreenSize * sizeof(uint16));
+	GFX.ZBuffer    = (uint8 *)  malloc(GFX.ScreenSize);
+	GFX.SubZBuffer = (uint8 *)  malloc(GFX.ScreenSize);
 
-extern int os9x_ShowSub;
-extern int os9x_fastmode;
-extern int os9x_fastsprite;
+	if (!GFX.ZERO || !GFX.SubScreen || !GFX.ZBuffer || !GFX.SubZBuffer)
+	{
+		S9xGraphicsDeinit();
+		return (FALSE);
+	}
 
+	// Lookup table for 1/2 color subtraction
+	memset(GFX.ZERO, 0, 0x10000 * sizeof(uint16));
+	for (uint32 r = 0; r <= MAX_RED; r++)
+	{
+		uint32	r2 = r;
+		if (r2 & 0x10)
+			r2 &= ~0x10;
+		else
+			r2 = 0;
 
-
-void (*ptrDrawTileNewSprite)(uint32 Tile, uint32 Offset, uint32 StartLine, uint32 LineCount, uint32 index_spr);
-void (*ptrDrawClippedTileNewSprite)(uint32 Tile, uint32 Offset,uint32 StartPixel, uint32 Width,uint32 StartLine, uint32 LineCount, uint32 index_spr);
-
-void (*ptrDrawTileNew)(uint32 Tile, uint32 Offset, uint32 StartLine, uint32 LineCount);
-void (*ptrDrawClippedTileNew)(uint32 Tile, uint32 Offset,uint32 StartPixel, uint32 Width,uint32 StartLine, uint32 LineCount);
-
-void (*ptrDrawHiResTileNew) (uint32 Tile, uint32 Offset, uint32 StartLine, uint32 LineCount);
-void (*ptrDrawHiResClippedTileNew) (uint32 Tile, uint32 Offset,uint32 StartPixel, uint32 Width,uint32 StartLine, uint32 LineCount);
-
-//#define asmPPU
-
-#define M7 19
-#define M8 19
-
-void ComputeClipWindows ();
-/*static void S9xDisplayFrameRate ();
-static void S9xDisplayString (const char *string);*/
-
-extern uint8 BitShifts[8][4];
-extern uint8 TileShifts[8][4];
-extern uint8 PaletteShifts[8][4];
-extern uint8 PaletteMasks[8][4];
-extern uint8 Depths[8][4];
-extern uint8 BGSizes [2];
-
-//extern struct SBG BG;
-
-extern uint8  Mode7Depths [2];
-
-#define BLACK BUILD_PIXEL(0,0,0)
-
-#define FIXCLIP(n)\
-if (GPUPack.GFX.r212c & (1 << (n))) \
-    GPUPack.GFX.pCurrentClip = &IPPU.Clip [0]; \
-else \
-    GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];
-
-
-#define DISPLAY(n)\
-    ( !(PPUPack.PPU.BG_Forced & n) && \
-    		(   (GPUPack.GFX.r212c & n) || ( ( (GPUPack.GFX.r212d & n) && subadd) )  ) \
-    )
-
-#define ON_MAIN(N) \
-(GPUPack.GFX.r212c & (1 << (N)) && \
- !(PPUPack.PPU.BG_Forced & (1 << (N))))
-
-#define SUB_OR_ADD(N) \
-(GPUPack.GFX.r2131 & (1 << (N)))
-
-#define ON_SUB(N) \
-((GPUPack.GFX.r2130 & 0x30) != 0x30 && \
- (GPUPack.GFX.r2130 & 2) && \
- (GPUPack.GFX.r212d & (1 << N)) && \
- !(PPUPack.PPU.BG_Forced & (1 << (N))))
-
-#define ADD_OR_SUB_ON_ANYTHING \
-(GPUPack.GFX.r2131 & 0x3f)
-
-#define ANYTHING_ON_SUB \
-((GPUPack.GFX.r2130 & 0x30) != 0x30 && \
- (GPUPack.GFX.r2130 & 2) && \
- (GPUPack.GFX.r212d & 0x1f))
-
-
-
-void os9x_SetTileRender(int32 transp)
-{
-		if (!transp)
+		for (uint32 g = 0; g <= MAX_GREEN; g++)
 		{
-//			if (os9x_softrendering)
+			uint32	g2 = g;
+			if (g2 & GREEN_HI_BIT)
+				g2 &= ~GREEN_HI_BIT;
+			else
+				g2 = 0;
+
+			for (uint32 b = 0; b <= MAX_BLUE; b++)
 			{
-				if (os9x_fastsprite)
-				{
-					ptrDrawTileNewSprite=softDrawTile16NewFastSprite;
-					ptrDrawClippedTileNewSprite=softDrawClippedTile16NewFastSprite;
-				}
+				uint32	b2 = b;
+				if (b2 & 0x10)
+					b2 &= ~0x10;
 				else
-				{
-					ptrDrawTileNewSprite=softDrawTile16NewSprite;
-					ptrDrawClippedTileNewSprite=softDrawClippedTile16NewSprite;
-				}
-				ptrDrawTileNew=softDrawTile16New;
-				ptrDrawClippedTileNew=softDrawClippedTile16New;
-				ptrDrawHiResTileNew=softDrawHiResTile16New;
-				ptrDrawHiResClippedTileNew=softDrawHiResClippedTile16New;
+					b2 = 0;
+
+				GFX.ZERO[BUILD_PIXEL2(r, g, b)] = BUILD_PIXEL2(r2, g2, b2);
+				GFX.ZERO[BUILD_PIXEL2(r, g, b) & ~ALPHA_BITS_MASK] = BUILD_PIXEL2(r2, g2, b2);
 			}
-/*			else
-			{
-				if (os9x_fastsprite)
-				{
-					ptrDrawTileNewSprite=DrawTile16NewFastSprite;
-					ptrDrawClippedTileNewSprite=DrawClippedTile16NewFastSprite;
-				}
-				else
-				{
-					ptrDrawTileNewSprite=DrawTile16NewSprite;
-					ptrDrawClippedTileNewSprite=DrawClippedTile16NewSprite;
-				}
-				ptrDrawTileNew=DrawTile16New;
-				ptrDrawClippedTileNew=DrawClippedTile16New;
-				ptrDrawHiResTileNew=DrawHiResTile16New;
-				ptrDrawHiResClippedTileNew=DrawHiResClippedTile16New;
-			}*/
 		}
-		else
-		{
-//			if (os9x_softrendering)
-			{
-				if (GPUPack.GFX.r2131 & 0x80)
-				{
-				 	if (!(GPUPack.GFX.r2131 & 0x40))
-			    	{
-				    	ptrDrawTileNewSprite=softDrawTile16SUBNewSprite;
-						ptrDrawClippedTileNewSprite=softDrawClippedTile16SUBNewSprite;
-						ptrDrawTileNew=softDrawTile16SUBNew;
-						ptrDrawClippedTileNew=softDrawClippedTile16SUBNew;
-						ptrDrawHiResTileNew=softDrawHiResTile16SUBNew;
-						ptrDrawHiResClippedTileNew=softDrawHiResClippedTile16SUBNew;
-			    	}
-			    	else
-			    	{
-			    		ptrDrawTileNewSprite=softDrawTile16SUB1_2NewSprite;
-						ptrDrawClippedTileNewSprite=softDrawClippedTile16SUB1_2NewSprite;
-						ptrDrawTileNew=softDrawTile16SUB1_2New;
-						ptrDrawClippedTileNew=softDrawClippedTile16SUB1_2New;
-						ptrDrawHiResTileNew=softDrawHiResTile16SUB1_2New;
-						ptrDrawHiResClippedTileNew=softDrawHiResClippedTile16SUB1_2New;
-			    	}
-			    }
-			    else
-			    {
-			    	if (!(GPUPack.GFX.r2131 & 0x40))
-		    		{
-			    		ptrDrawTileNewSprite=softDrawTile16ADDNewSprite;
-						ptrDrawClippedTileNewSprite=softDrawClippedTile16ADDNewSprite;
-						ptrDrawTileNew=softDrawTile16ADDNew;
-						ptrDrawClippedTileNew=softDrawClippedTile16ADDNew;
-						ptrDrawHiResTileNew=softDrawHiResTile16ADDNew;
-						ptrDrawHiResClippedTileNew=softDrawHiResClippedTile16ADDNew;
-			    	}
-			    	else
-			    	{
-		    			ptrDrawTileNewSprite=softDrawTile16ADD1_2NewSprite;
-						ptrDrawClippedTileNewSprite=softDrawClippedTile16ADD1_2NewSprite;
-						ptrDrawTileNew=softDrawTile16ADD1_2New;
-						ptrDrawClippedTileNew=softDrawClippedTile16ADD1_2New;
-						ptrDrawHiResTileNew=softDrawHiResTile16ADD1_2New;
-						ptrDrawHiResClippedTileNew=softDrawHiResClippedTile16ADD1_2New;
-		    		}
-			    }
-
-			}	
-/*			else
-			{
-			}*/
-		}
-}
-
-bool8 S9xGraphicsInit ()
-{
-    register uint32 PixelOdd = 1;
-    register uint32 PixelEven = 2;
-
-#ifdef GFX_MULTI_FORMAT
-    if (GPUPack.GFX.BuildPixel == NULL)
-	S9xSetRenderPixelFormat (RGB565);
-#endif
-
-    for (uint8 bitshift = 0; bitshift < 4; bitshift++)
-    {
-	for (register int i = 0; i < 16; i++)
-	{
-	    register uint32 h = 0;
-	    register uint32 l = 0;
-
-#if defined(LSB_FIRST)
-	    if (i & 8)
-		h |= PixelOdd;
-	    if (i & 4)
-		h |= PixelOdd << 8;
-	    if (i & 2)
-		h |= PixelOdd << 16;
-	    if (i & 1)
-		h |= PixelOdd << 24;
-	    if (i & 8)
-		l |= PixelOdd;
-	    if (i & 4)
-		l |= PixelOdd << 8;
-	    if (i & 2)
-		l |= PixelOdd << 16;
-	    if (i & 1)
-		l |= PixelOdd << 24;
-#else
-	    if (i & 8)
-		h |= (PixelOdd << 24);
-	    if (i & 4)
-		h |= (PixelOdd << 16);
-	    if (i & 2)
-		h |= (PixelOdd << 8);
-	    if (i & 1)
-		h |= PixelOdd;
-	    if (i & 8)
-		l |= (PixelOdd << 24);
-	    if (i & 4)
-		l |= (PixelOdd << 16);
-	    if (i & 2)
-		l |= (PixelOdd << 8);
-	    if (i & 1)
-		l |= PixelOdd;
-#endif
-
-	    odd_high[bitshift][i] = h;
-	    odd_low[bitshift][i] = l;
-	    h = l = 0;
-
-#if defined(LSB_FIRST)
-	    if (i & 8)
-		h |= PixelEven;
-	    if (i & 4)
-		h |= PixelEven << 8;
-	    if (i & 2)
-		h |= PixelEven << 16;
-	    if (i & 1)
-		h |= PixelEven << 24;
-	    if (i & 8)
-		l |= PixelEven;
-	    if (i & 4)
-		l |= PixelEven << 8;
-	    if (i & 2)
-		l |= PixelEven << 16;
-	    if (i & 1)
-		l |= PixelEven << 24;
-#else
-	    if (i & 8)
-		h |= (PixelEven << 24);
-	    if (i & 4)
-		h |= (PixelEven << 16);
-	    if (i & 2)
-		h |= (PixelEven << 8);
-	    if (i & 1)
-		h |= PixelEven;
-	    if (i & 8)
-		l |= (PixelEven << 24);
-	    if (i & 4)
-		l |= (PixelEven << 16);
-	    if (i & 2)
-		l |= (PixelEven << 8);
-	    if (i & 1)
-		l |= PixelEven;
-#endif
-
-	    even_high[bitshift][i] = h;
-	    even_low[bitshift][i] = l;
 	}
-	PixelEven <<= 2;
-	PixelOdd <<= 2;
-    }
 
-    GPUPack.GFX.RealPitch = GPUPack.GFX.Pitch2 = GPUPack.GFX.Pitch;
-    GPUPack.GFX.ZPitch = GPUPack.GFX.Pitch;
-//    if (Settings.SixteenBit)
-	GPUPack.GFX.ZPitch >>= 1;
-    GPUPack.GFX.Delta = (GPUPack.GFX.SubScreen - GPUPack.GFX.Screen) >> 1;
-    GPUPack.GFX.DepthDelta = GPUPack.GFX.SubZBuffer - GPUPack.GFX.ZBuffer;
-    //GPUPack.GFX.InfoStringTimeout = 0;
-    //GPUPack.GFX.InfoString = NULL;
-
-    PPUPack.PPU.BG_Forced = 0;
-    IPPU.OBJChanged = TRUE;
-//    if (Settings.Transparency)
-//	Settings.SixteenBit = TRUE;
-
-    IPPU.DirectColourMapsNeedRebuild = TRUE;
-    GPUPack.GFX.PPL = GPUPack.GFX.Pitch >> 1;
-	GPUPack.GFX.PPLx2 = GPUPack.GFX.Pitch;
-    
-    S9xFixColourBrightness ();
-
-#ifdef _TRANSP_SUPPORT_
-	//if (!(GPUPack.GFX.X2 = (uint16 *) malloc (sizeof (uint16) * 0x10000)))
-	//    return (FALSE);
-
-	if ((!(GPUPack.GFX.ZERO_OR_X2 = (uint16 *) malloc (sizeof (uint16) * 0x10000)))
-   	 ||!(GPUPack.GFX.ZERO = (uint16 *) malloc (sizeof (uint16) * 0x10000)))
-	{
-	    if (GPUPack.GFX.ZERO_OR_X2)
-	    {
-		free ((char *) GPUPack.GFX.ZERO_OR_X2);
-		GPUPack.GFX.ZERO_OR_X2 = NULL;
-	    }
-	    //if (GPUPack.GFX.X2)
-	    //{
-		//free ((char *) GPUPack.GFX.X2);
-		//GPUPack.GFX.X2 = NULL;
-	    //}
-	    return (FALSE);
-	}
-	uint32 r, g, b;
-
-	// Build a lookup table that multiplies a packed RGB value by 2 with
-	// saturation.
-	for (r = 0; r <= MAX_RED; r++)
-	{
-	    uint32 r2 = r << 1;
-	    if (r2 > MAX_RED)
-		r2 = MAX_RED;
-	    for (g = 0; g <= MAX_GREEN; g++)
-	    {
-		uint32 g2 = g << 1;
-		if (g2 > MAX_GREEN)
-		    g2 = MAX_GREEN;
-		for (b = 0; b <= MAX_BLUE; b++)
-		{
-		    uint32 b2 = b << 1;
-		    if (b2 > MAX_BLUE)
-			b2 = MAX_BLUE;
-		    GPUPack.GFX.X2 [BUILD_PIXEL2 (r, g, b)] = BUILD_PIXEL2 (r2, g2, b2);
-		    GPUPack.GFX.X2 [BUILD_PIXEL2 (r, g, b) & ~ALPHA_BITS_MASK] = BUILD_PIXEL2 (r2, g2, b2);
-		}
-	    }
-	}
-	ZeroMemory (GPUPack.GFX.ZERO, 0x10000 * sizeof (uint16));
-	ZeroMemory (GPUPack.GFX.ZERO_OR_X2, 0x10000 * sizeof (uint16));
-	// Build a lookup table that if the top bit of the color value is zero
-	// then the value is zero, otherwise multiply the value by 2. Used by
-	// the color subtraction code.
-
-#if defined(OLD_COLOUR_BLENDING)
-	for (r = 0; r <= MAX_RED; r++)
-	{
-	    uint32 r2 = r;
-	    if ((r2 & 0x10) == 0)
-		r2 = 0;
-	    else
-		r2 = (r2 << 1) & MAX_RED;
-
-	    for (g = 0; g <= MAX_GREEN; g++)
-	    {
-		uint32 g2 = g;
-		if ((g2 & GREEN_HI_BIT) == 0)
-		    g2 = 0;
-		else
-		    g2 = (g2 << 1) & MAX_GREEN;
-
-		for (b = 0; b <= MAX_BLUE; b++)
-		{
-		    uint32 b2 = b;
-		    if ((b2 & 0x10) == 0)
-			b2 = 0;
-		    else
-			b2 = (b2 << 1) & MAX_BLUE;
-
-		    GPUPack.GFX.ZERO_OR_X2 [BUILD_PIXEL2 (r, g, b)] = BUILD_PIXEL2 (r2, g2, b2);
-		    GPUPack.GFX.ZERO_OR_X2 [BUILD_PIXEL2 (r, g, b) & ~ALPHA_BITS_MASK] = BUILD_PIXEL2 (r2, g2, b2);
-		}
-	    }
-	}
-#else
-        for (r = 0; r <= MAX_RED; r++)
-        {
-            uint32 r2 = r;
-            if ((r2 & 0x10) == 0)
-                r2 = 0;
-            else
-                r2 = (r2 << 1) & MAX_RED;
-
-            if (r2 == 0)
-                r2 = 1;
-            for (g = 0; g <= MAX_GREEN; g++)
-            {
-                uint32 g2 = g;
-                if ((g2 & GREEN_HI_BIT) == 0)
-                    g2 = 0;
-                else
-                    g2 = (g2 << 1) & MAX_GREEN;
-
-                if (g2 == 0)
-                    g2 = 1;
-                for (b = 0; b <= MAX_BLUE; b++)
-                {
-                    uint32 b2 = b;
-                    if ((b2 & 0x10) == 0)
-                        b2 = 0;
-                    else
-                        b2 = (b2 << 1) & MAX_BLUE;
-
-                    if (b2 == 0)
-                        b2 = 1;
-                    GPUPack.GFX.ZERO_OR_X2 [BUILD_PIXEL2 (r, g, b)] = BUILD_PIXEL2 (r2, g2, b2);
-                    GPUPack.GFX.ZERO_OR_X2 [BUILD_PIXEL2 (r, g, b) & ~ALPHA_BITS_MASK] = BUILD_PIXEL2 (r2, g2, b2);
-                }
-            }
-        }
-#endif
-
-	// Build a lookup table that if the top bit of the color value is zero
-	// then the value is zero, otherwise its just the value.
-	for (r = 0; r <= MAX_RED; r++)
-	{
-	    uint32 r2 = r;
-	    if ((r2 & 0x10) == 0)
-		r2 = 0;
-	    else
-		r2 &= ~0x10;
-
-	    for (g = 0; g <= MAX_GREEN; g++)
-	    {
-		uint32 g2 = g;
-		if ((g2 & GREEN_HI_BIT) == 0)
-		    g2 = 0;
-		else
-		    g2 &= ~GREEN_HI_BIT;
-		for (b = 0; b <= MAX_BLUE; b++)
-		{
-		    uint32 b2 = b;
-		    if ((b2 & 0x10) == 0)
-			b2 = 0;
-		    else
-			b2 &= ~0x10;
-
-		    GPUPack.GFX.ZERO [BUILD_PIXEL2 (r, g, b)] = BUILD_PIXEL2 (r2, g2, b2);
-		    GPUPack.GFX.ZERO [BUILD_PIXEL2 (r, g, b) & ~ALPHA_BITS_MASK] = BUILD_PIXEL2 (r2, g2, b2);
-		}
-	    }
-	}    
-//	GPUPack.GFX.ZERO = NULL;
-#else
-    {
-	GPUPack.GFX.X2 = NULL;
-	GPUPack.GFX.ZERO_OR_X2 = NULL;
-	GPUPack.GFX.ZERO = NULL;
-    }
-#endif
-    return (TRUE);
+	return (TRUE);
 }
 
 void S9xGraphicsDeinit (void)
 {
-    // Free any memory allocated in S9xGraphicsInit
-    //if (GPUPack.GFX.X2)
-    //{
-	//free (GPUPack.GFX.X2);
-	//GPUPack.GFX.X2 = NULL;
-    //}
-    if (GPUPack.GFX.ZERO_OR_X2)
-    {
-	free (GPUPack.GFX.ZERO_OR_X2);
-	GPUPack.GFX.ZERO_OR_X2 = NULL;
-    }
-    if (GPUPack.GFX.ZERO)
-    {
-	free (GPUPack.GFX.ZERO);
-	GPUPack.GFX.ZERO = NULL;
-    }
+	if (GFX.ZERO)       { free(GFX.ZERO);       GFX.ZERO       = NULL; }
+	if (GFX.SubScreen)  { free(GFX.SubScreen);  GFX.SubScreen  = NULL; }
+	if (GFX.ZBuffer)    { free(GFX.ZBuffer);    GFX.ZBuffer    = NULL; }
+	if (GFX.SubZBuffer) { free(GFX.SubZBuffer); GFX.SubZBuffer = NULL; }
 }
 
-
-void S9xBuildDirectColourMaps ()
+void S9xGraphicsScreenResize (void)
 {
-	uint8 *cgamma=(uint8*)gammatab[os9x_gammavalue];
-    for (uint32 p = 0; p < 8; p++)
-    {
-	for (uint32 c = 0; c < 256; c++)
-	{
-// XXX: Brightness
-	    DirectColourMaps [p][c] = BUILD_PIXEL (cgamma[((c & 7) << 2) | ((p & 1) << 1)],
-						   cgamma[((c & 0x38) >> 1) | (p & 2)],
-						   cgamma[((c & 0xc0) >> 3) | (p & 4)]);
-	}
-    }
-    IPPU.DirectColourMapsNeedRebuild = FALSE;
-}
+	IPPU.MaxBrightness = PPU.Brightness;
 
-void S9xStartScreenRefresh ()
-{
-//    if (GPUPack.GFX.InfoStringTimeout > 0 && --GPUPack.GFX.InfoStringTimeout == 0)
-//	GPUPack.GFX.InfoString = NULL;
+	IPPU.Interlace    = Memory.FillRAM[0x2133] & 1;
+	IPPU.InterlaceOBJ = Memory.FillRAM[0x2133] & 2;
+	IPPU.PseudoHires = Memory.FillRAM[0x2133] & 8;
 
-    if (IPPU.RenderThisFrame)
-    {
-	if (!S9xInitUpdate ())
+	if (PPU.BGMode == 5 || PPU.BGMode == 6 || IPPU.PseudoHires)
 	{
-	    IPPU.RenderThisFrame = FALSE;
-	    return;
-	}
-	IPPU.RenderedFramesCount++;
-	IPPU.PreviousLine = IPPU.CurrentLine = 0;
-	IPPU.MaxBrightness = PPUPack.PPU.Brightness;
-	IPPU.LatchedBlanking = PPUPack.PPU.ForcedBlanking;
-	IPPU.LatchedInterlace = (ROM_GLOBAL[0x2133] & 1);
-//	IPPU.Interlace = (ROM_GLOBAL[0x2133] & 1);
-	/*if (Settings.SupportHiRes && (PPUPack.PPU.BGMode == 5 || PPUPack.PPU.BGMode == 6 ||
-				      IPPU.LatchedInterlace))
-	{
-	    if (PPUPack.PPU.BGMode == 5 || PPUPack.PPU.BGMode == 6)
-	    {
-		IPPU.RenderedScreenWidth = 512;
 		IPPU.DoubleWidthPixels = TRUE;
-	    }
-	    if (IPPU.LatchedInterlace)
-	    {
-		IPPU.RenderedScreenHeight = PPUPack.PPU.ScreenHeight << 1;
-		GPUPack.GFX.Pitch2 = GPUPack.GFX.RealPitch;
-		GPUPack.GFX.Pitch = GPUPack.GFX.RealPitch * 2;
-		//if (Settings.SixteenBit)
-		    GPUPack.GFX.PPL = GPUPack.GFX.PPLx2 = GPUPack.GFX.RealPitch;
-		//else
-		//    GPUPack.GFX.PPL = GPUPack.GFX.PPLx2 = GPUPack.GFX.RealPitch << 1;
-	    }
-	    else
-	    {
-		IPPU.RenderedScreenHeight = PPUPack.PPU.ScreenHeight;
-		GPUPack.GFX.Pitch2 = GPUPack.GFX.Pitch = GPUPack.GFX.RealPitch;
-		//if (Settings.SixteenBit)
-		    GPUPack.GFX.PPL = GPUPack.GFX.Pitch >> 1;
-		//else
-		//    GPUPack.GFX.PPL = GPUPack.GFX.Pitch;
-		GPUPack.GFX.PPLx2 = GPUPack.GFX.PPL << 1;
-	    }
-#if defined(USE_GLIDE) || defined(USE_OPENGL)
-	    GPUPack.GFX.ZPitch = GPUPack.GFX.RealPitch;
-	    if (Settings.SixteenBit)
-		GPUPack.GFX.ZPitch >>= 1;
-#endif
+		IPPU.RenderedScreenWidth = SNES_WIDTH << 1;
 	}
 	else
-	{*/
-	    IPPU.RenderedScreenWidth = 256;
-	    IPPU.RenderedScreenHeight = PPUPack.PPU.ScreenHeight;
-	    IPPU.DoubleWidthPixels = FALSE;
-	    
-		GPUPack.GFX.Pitch2 = GPUPack.GFX.Pitch = GPUPack.GFX.RealPitch;
-		GPUPack.GFX.PPL = GPUPack.GFX.PPLx2 >> 1;
-		GPUPack.GFX.ZPitch = GPUPack.GFX.RealPitch;
-		//if (Settings.SixteenBit)
-		    GPUPack.GFX.ZPitch >>= 1;
-	    
-	//}
-	PPUPack.PPU.RecomputeClipWindows = TRUE;
-	GPUPack.GFX.DepthDelta = GPUPack.GFX.SubZBuffer - GPUPack.GFX.ZBuffer;
-	GPUPack.GFX.Delta = (GPUPack.GFX.SubScreen - GPUPack.GFX.Screen) >> 1;
-    }
-    if (++IPPU.FrameCount % Memory.ROMFramesPerSecond == 0)
-    {
-	IPPU.DisplayedRenderedFrameCount = IPPU.RenderedFramesCount;
-	IPPU.RenderedFramesCount = 0;
-	IPPU.FrameCount = 0;
-    }
+	{
+		IPPU.DoubleWidthPixels = FALSE;
+		IPPU.RenderedScreenWidth = SNES_WIDTH;
+	}
 
+	if (IPPU.Interlace)
+	{
+		GFX.PPL = GFX.RealPPL << 1;
+		IPPU.DoubleHeightPixels = TRUE;
+		IPPU.RenderedScreenHeight = PPU.ScreenHeight << 1;
+		GFX.DoInterlace++;
+	}
+	else
+	{
+		GFX.PPL = GFX.RealPPL;
+		IPPU.DoubleHeightPixels = FALSE;
+		IPPU.RenderedScreenHeight = PPU.ScreenHeight;
+	}
 }
 
-extern void DrawBGMode7Background16New (uint16 *Screen, int bg);
-extern void DrawBGMode7Background16PrioNew (uint16 *Screen, int bg, uint32 prio);
-
-
-
-/*void RenderLine (uint8 C)
+void S9xBuildDirectColourMaps (void)
 {
-    if (IPPU.RenderThisFrame)
-    {
-	LineData[C].BG[0].VOffset = PPUPack.PPU.BG[0].VOffset + 1;
-	LineData[C].BG[0].HOffset = PPUPack.PPU.BG[0].HOffset;
-	LineData[C].BG[1].VOffset = PPUPack.PPU.BG[1].VOffset + 1;
-	LineData[C].BG[1].HOffset = PPUPack.PPU.BG[1].HOffset;
+	IPPU.XB = mul_brightness[PPU.Brightness];
 
-	if (PPUPack.PPU.BGMode == 7)
-	{
-	    struct SLineMatrixData *p = &LineMatrixData [C];
-	    p->MatrixA = PPUPack.PPU.MatrixA;
-	    p->MatrixB = PPUPack.PPU.MatrixB;
-	    p->MatrixC = PPUPack.PPU.MatrixC;
-	    p->MatrixD = PPUPack.PPU.MatrixD;
-	    p->CentreX = PPUPack.PPU.CentreX;
-	    p->CentreY = PPUPack.PPU.CentreY;
-	}
-	else
-	{
-	    if (Settings.StarfoxHack && PPUPack.PPU.BG[2].VOffset == 0 &&
-		PPUPack.PPU.BG[2].HOffset == 0xe000)
-	    {
-		LineData[C].BG[2].VOffset = 0xe1;
-		LineData[C].BG[2].HOffset = 0;
-	    }
-	    else
-	    {
-		LineData[C].BG[2].VOffset = PPUPack.PPU.BG[2].VOffset + 1;
-		LineData[C].BG[2].HOffset = PPUPack.PPU.BG[2].HOffset;
-		LineData[C].BG[3].VOffset = PPUPack.PPU.BG[3].VOffset + 1;
-		LineData[C].BG[3].HOffset = PPUPack.PPU.BG[3].HOffset;
-	    }
-	}
-	IPPU.CurrentLine = C + 1;
-    }
-}*/
+	for (uint32 p = 0; p < 8; p++)
+		for (uint32 c = 0; c < 256; c++)
+			DirectColourMaps[p][c] = BUILD_PIXEL(IPPU.XB[((c & 7) << 2) | ((p & 1) << 1)], IPPU.XB[((c & 0x38) >> 1) | (p & 2)], IPPU.XB[((c & 0xc0) >> 3) | (p & 4)]);
+}
 
-void S9xEndScreenRefresh ()
+void S9xStartScreenRefresh (void)
 {
-    IPPU.HDMAStarted = FALSE;
-    if (IPPU.RenderThisFrame)
-    {
-  //  	INFO_FLUSH_REDRAW("endrefresh");
-		FLUSH_REDRAW ();
-		if (IPPU.ColorsChanged)
+	if (GFX.DoInterlace)
+		GFX.DoInterlace--;
+
+	if (IPPU.RenderThisFrame)
+	{
+		if (!GFX.DoInterlace || !S9xInterlaceField())
 		{
-			uint32 saved = PPUPack.PPU.CGDATA[0];
-			IPPU.ColorsChanged = FALSE;
-			S9xSetPalette ();
-			PPUPack.PPU.CGDATA[0] = saved;
+			if (!S9xInitUpdate())
+			{
+				IPPU.RenderThisFrame = FALSE;
+				return;
+			}
+
+			S9xGraphicsScreenResize();
+
+			IPPU.RenderedFramesCount++;
 		}
-        GPUPack.GFX.Pitch = GPUPack.GFX.Pitch2 = GPUPack.GFX.RealPitch;
-        GPUPack.GFX.PPL = GPUPack.GFX.PPLx2 >> 1;
-        
-		finishedFrame = true;
 
-/*	if (Settings.DisplayFrameRate)
-	    S9xDisplayFrameRate ();
-	if (GPUPack.GFX.InfoString)
-	    S9xDisplayString (GPUPack.GFX.InfoString);*/
+		PPU.MosaicStart = 0;
+		PPU.RecomputeClipWindows = TRUE;
+		IPPU.PreviousLine = IPPU.CurrentLine = 0;
 
-		S9xDeinitUpdate (IPPU.RenderedScreenWidth, IPPU.RenderedScreenHeight,
-			 TRUE);
-    }
+		memset(GFX.ZBuffer, 0, GFX.ScreenSize);
+		memset(GFX.SubZBuffer, 0, GFX.ScreenSize);
+	}
+
+	if (++IPPU.FrameCount == (uint32)Memory.ROMFramesPerSecond)
+	{
+		IPPU.DisplayedRenderedFrameCount = IPPU.RenderedFramesCount;
+		IPPU.RenderedFramesCount = 0;
+		IPPU.FrameCount = 0;
+	}
+
+	if (GFX.InfoStringTimeout > 0 && --GFX.InfoStringTimeout == 0)
+		GFX.InfoString.clear();
+
+	IPPU.TotalEmulatedFrames++;
+}
+
+void S9xEndScreenRefresh (void)
+{
+	if (IPPU.RenderThisFrame)
+	{
+		FLUSH_REDRAW();
+
+		if (GFX.DoInterlace && S9xInterlaceField() == 0)
+		{
+			S9xControlEOF();
+			S9xContinueUpdate(IPPU.RenderedScreenWidth, IPPU.RenderedScreenHeight);
+		}
+		else
+		{
+			if (IPPU.ColorsChanged)
+			{
+				uint32 saved = PPU.CGDATA[0];
+				IPPU.ColorsChanged = FALSE;
+				PPU.CGDATA[0] = saved;
+			}
+
+			S9xControlEOF();
+
+			if (Settings.TakeScreenshot)
+				S9xDoScreenshot(IPPU.RenderedScreenWidth, IPPU.RenderedScreenHeight);
+
+			if (Settings.AutoDisplayMessages)
+				S9xDisplayMessages(GFX.Screen, GFX.RealPPL, IPPU.RenderedScreenWidth, IPPU.RenderedScreenHeight, 1);
+
+			S9xDeinitUpdate(IPPU.RenderedScreenWidth, IPPU.RenderedScreenHeight);
+		}
+	}
 	else
-		ResetClipWindowsFix();
+		S9xControlEOF();
 
-    S9xApplyCheats ();
+	S9xUpdateCheatsInMemory ();
+
 #ifdef DEBUGGER
-    if (CPU.Flags & FRAME_ADVANCE_FLAG)
-    {
-	if (ICPU.FrameAdvanceCount)
+	if (CPU.Flags & FRAME_ADVANCE_FLAG)
 	{
-	    ICPU.FrameAdvanceCount--;
-	    IPPU.RenderThisFrame = TRUE;
-	    IPPU.FrameSkip = 0;
+		if (ICPU.FrameAdvanceCount)
+		{
+			ICPU.FrameAdvanceCount--;
+			IPPU.RenderThisFrame = TRUE;
+			IPPU.FrameSkip = 0;
+		}
+		else
+		{
+			CPU.Flags &= ~FRAME_ADVANCE_FLAG;
+			CPU.Flags |= DEBUG_MODE_FLAG;
+		}
 	}
-	else
-	{
-	    CPU.Flags &= ~FRAME_ADVANCE_FLAG;
-	    CPU.Flags |= DEBUG_MODE_FLAG;
-	}
-    }
 #endif
-    if (CPU.SRAMModified) {
-			if (!CPU.AutoSaveTimer) {
-	    	if (!(CPU.AutoSaveTimer = Settings.AutoSaveDelay * Memory.ROMFramesPerSecond)) CPU.SRAMModified = FALSE;
-			} else {
-	    	if (!--CPU.AutoSaveTimer) {
-					S9xAutoSaveSRAM ();
-					CPU.SRAMModified = FALSE;
-	    	}
-			}
-    }
-}
 
-//void S9xSetInfoString (const char *string)
-//{
- //   GPUPack.GFX.InfoString = string;
- //   GPUPack.GFX.InfoStringTimeout = 120;
-//}
-
-
-
-void S9xSetupOBJ ()
-{
-    int SmallSize;
-    int LargeSize;
-
-    switch (PPUPack.PPU.OBJSizeSelect)
-    {
-    case 0:
-	SmallSize = 8;
-	LargeSize = 16;
-	break;
-    case 1:
-	SmallSize = 8;
-	LargeSize = 32;
-	break;
-    case 2:
-	SmallSize = 8;
-	LargeSize = 64;
-	break;
-    case 3:
-	SmallSize = 16;
-	LargeSize = 32;
-	break;
-    case 4:
-	SmallSize = 16;
-	LargeSize = 64;
-	break;
-    case 5:
-    default:
-	SmallSize = 32;
-	LargeSize = 64;
-	break;
-    }
-
-    int C = 0;
-
-	if (os9x_fastsprite)    
+	if (CPU.SRAMModified)
 	{
-	    int FirstSprite = PPUPack.PPU.FirstSprite & 0x7f;	
-	    /*yo*/
-	    int LSPR = (FirstSprite-1)&0x7F;
-	    int S = LSPR;
-	    /**/
-	    do
-	    {
-			int Size;
-			if (PPUPack.PPU.OBJ [S].Size)
-			    Size = LargeSize;
-			else
-			    Size = SmallSize;
-
-			long VPos = PPUPack.PPU.OBJ [S].VPos;
-	
-			if (VPos >= PPUPack.PPU.ScreenHeight)
-			    VPos -= 256;
-			if (PPUPack.PPU.OBJ [S].HPos < 256 && PPUPack.PPU.OBJ [S].HPos > -Size &&
-	    		VPos < PPUPack.PPU.ScreenHeight && VPos > -Size)
-			{
-			    GPUPack.GFX.OBJList [C++] = S;
-			    GPUPack.GFX.Sizes[S] = Size;
-		    	GPUPack.GFX.VPositions[S] = VPos;
-
-			}
-			S = (S - 1) & 0x7f;
-	    } while (S != LSPR);
-	}
-	else
-	{
-		int FirstSprite = PPUPack.PPU.FirstSprite & 0x7f;
-	    int S = FirstSprite;    	    
-	    do
-	    {
-			int Size;
-			if (PPUPack.PPU.OBJ [S].Size)
-			    Size = LargeSize;
-			else
-			    Size = SmallSize;
-
-			long VPos = PPUPack.PPU.OBJ [S].VPos;
-	
-			if (VPos >= PPUPack.PPU.ScreenHeight)
-			    VPos -= 256;
-			if (PPUPack.PPU.OBJ [S].HPos < 256 && PPUPack.PPU.OBJ [S].HPos > -Size &&
-	    		VPos < PPUPack.PPU.ScreenHeight && VPos > -Size)
-			{
-			    GPUPack.GFX.OBJList [C++] = S;
-			    GPUPack.GFX.Sizes[S] = Size;
-		    	GPUPack.GFX.VPositions[S] = VPos;
-
-			}
-			S = (S + 1) & 0x7f;			
-	    } while (S != FirstSprite);
-	}
-    // Terminate the list
-    GPUPack.GFX.OBJList [C] = -1;
-    IPPU.OBJChanged = FALSE;
-}
-
-
-void DrawOBJSNew (int32 prio,int32 OnMain=FALSE)
-{
-    uint32 OGP32;
-    uint32 BaseTile, Tile;
-
-    CHECK_SOUND();
-
-    GPUPack.BG.BitShift = 4;
-    GPUPack.BG.TileShift = 5;
-    GPUPack.BG.TileAddress = PPUPack.PPU.OBJNameBase;
-    GPUPack.BG.StartPalette = 128;
-    GPUPack.BG.PaletteShift = 4;
-    GPUPack.BG.PaletteMask = 7;
-//    if (os9x_softrendering)
-    {
-	    GPUPack.BG.Buffer = IPPU.TileCache [TILE_4BIT];
-	    GPUPack.BG.BufferRam = IPPU.TileCache8 [TILE_4BIT];	    
-    }
-/*    else
-    {
-	    BG.Buffer = os9x_tileCachesPtr[TILE_4BIT];//IPPU.TileCache [TILE_4BIT];
-	    BG.BufferRam = IPPU.TileCache [TILE_4BIT];
-		os9x_curTileCache = os9x_tileCaches[TILE_4BIT];
-	}*/
-
-    GPUPack.BG.Buffered = IPPU.TileCached [TILE_4BIT];
-    GPUPack.BG.NameSelect = PPUPack.PPU.OBJNameSelect;
-    GPUPack.BG.DirectColourMode = FALSE;
-
-/*    if (GPUPack.GFX.OBJList[0]<0) return;
-    int I = 0;
-    while (GPUPack.GFX.OBJList[++I]>=0);
-    for (int S = GPUPack.GFX.OBJList [--I]; I >= 0; S = GPUPack.GFX.OBJList [--I])*/
-    int I = 0;
-    for (int S = GPUPack.GFX.OBJList [I++]; S >= 0; S = GPUPack.GFX.OBJList [I++])
-    {
-		int VPos = GPUPack.GFX.VPositions [S];
-		int Size = GPUPack.GFX.Sizes[S];
-		int TileInc = 1;
-		int Offset;
-
-
-		if ((PPUPack.PPU.OBJ[S].Priority!=prio)&&(prio!=-1))
-			continue;
-		if (VPos + Size <= (int) GPUPack.GFX.StartY || VPos > (int) GPUPack.GFX.EndY)
-		    continue;
-		    
-		if (OnMain &&  SUB_OR_ADD(4))
+		if (!CPU.AutoSaveTimer)
 		{
-			os9x_SetTileRender( PPUPack.PPU.OBJ [S].Palette >= 4);
-		}
-
-		BaseTile = PPUPack.PPU.OBJ[S].Name | (PPUPack.PPU.OBJ[S].Palette << 10);
-
-		if (PPUPack.PPU.OBJ[S].HFlip)
-		{
-	    	BaseTile += ((Size >> 3) - 1) | H_FLIP;
-		    TileInc = -1;
-		}
-		if (PPUPack.PPU.OBJ[S].VFlip)
-		    BaseTile |= V_FLIP;
-
-		int clipcount = GPUPack.GFX.pCurrentClip->Count [4];
-		if (!clipcount)
-		    clipcount = 1;
-	
-		for (int clip = 0; clip < clipcount; clip++)
-		{
-		    int Left; 
-		    int Right;
-		    if (!GPUPack.GFX.pCurrentClip->Count [4])
-		    {
-				Left = 0;
-				Right = 256;
-		    }
-		    else
-	    	{
-				Left = GPUPack.GFX.pCurrentClip->Left [clip][4];
-				Right = GPUPack.GFX.pCurrentClip->Right [clip][4];
-	    	}
-
-		    if (Right <= Left || PPUPack.PPU.OBJ[S].HPos + Size <= Left ||
-			PPUPack.PPU.OBJ[S].HPos >= Right)
-			continue;
-
-		    for (int Y = 0; Y < Size; Y += 8)
-		    {
-				if (VPos + Y + 7 >= (int) GPUPack.GFX.StartY && VPos + Y <= (int) GPUPack.GFX.EndY)
-				{
-				    int StartLine;
-				    int TileLine;
-				    int LineCount;
-				    int Last;
-			    			    
-				    if ((StartLine = VPos + Y) < (int) GPUPack.GFX.StartY)
-				    {
-						StartLine = GPUPack.GFX.StartY - StartLine;
-						LineCount = 8 - StartLine;
-				    }
-				    else
-				    {
-						StartLine = 0;
-						LineCount = 8;
-				    }
-				    if ((Last = VPos + Y + 7 - GPUPack.GFX.EndY) > 0)
-					if ((LineCount -= Last) <= 0)
-					    break;
-
-					TileLine = StartLine;// << 3;
-					OGP32 = (VPos + Y + StartLine)*256;
-				    if (!PPUPack.PPU.OBJ[S].VFlip)
-						Tile = BaseTile + (Y << 1);
-				    else
-						Tile = BaseTile + ((Size - Y - 8) << 1);
-
-				    int Middle = Size >> 3;
-				    if (PPUPack.PPU.OBJ[S].HPos < Left)
-				    {
-						Tile += ((Left - PPUPack.PPU.OBJ[S].HPos) >> 3) * TileInc;
-						Middle -= (Left - PPUPack.PPU.OBJ[S].HPos) >> 3;
-						OGP32 += Left ;
-						if ((Offset = (Left - PPUPack.PPU.OBJ[S].HPos) & 7))
-						{
-						    OGP32 -= Offset ;
-						    int W = 8 - Offset;
-						    int Width = Right - Left;
-						    if (W > Width)
-							W = Width;
-					    	ptrDrawClippedTileNewSprite(Tile, OGP32, Offset, W,TileLine, LineCount,I);
-
-			    
-						    if (W >= Width)
-								continue;
-						    Tile += TileInc;
-						    Middle--;
-						    OGP32 += 8 ;
-						}	
-		    		}
-				    else
-						OGP32 += PPUPack.PPU.OBJ[S].HPos ;
-
-				    if (PPUPack.PPU.OBJ[S].HPos + Size >= Right)
-				    {
-						Middle -= ((PPUPack.PPU.OBJ[S].HPos + Size + 7) - Right) >> 3;
-						Offset = (Right - (PPUPack.PPU.OBJ[S].HPos + Size)) & 7;
-				    }
-				    else
-						Offset = 0;
-
-				    for (int X = 0; X < Middle; X++, OGP32 += 8 , Tile += TileInc)
-				    {
-						ptrDrawTileNewSprite (Tile, OGP32, TileLine, LineCount,I);
-				    }
-				    if (Offset)
-				    {
-						ptrDrawClippedTileNewSprite (Tile, OGP32, 0, Offset,TileLine, LineCount,I);
-				    }
-				}
-		    }
-		}
-    }
-}
-
-void DrawOBJSFastNew (int32 prio)
-{
-    uint32 OGP32;
-    uint32 BaseTile, Tile;
-
-    CHECK_SOUND();
-
-    GPUPack.BG.BitShift = 4;
-    GPUPack.BG.TileShift = 5;
-    GPUPack.BG.TileAddress = PPUPack.PPU.OBJNameBase;
-    GPUPack.BG.StartPalette = 128;
-    GPUPack.BG.PaletteShift = 4;
-    GPUPack.BG.PaletteMask = 7;
-//    if (os9x_softrendering)
-    {
-	    GPUPack.BG.Buffer = IPPU.TileCache [TILE_4BIT];
-	    GPUPack.BG.BufferRam = IPPU.TileCache8 [TILE_4BIT];
-    }
-/*    else
-    {
-	    BG.Buffer = os9x_tileCachesPtr[TILE_4BIT];//IPPU.TileCache [TILE_4BIT];
-	    BG.BufferRam = IPPU.TileCache [TILE_4BIT];
-		os9x_curTileCache = os9x_tileCaches[TILE_4BIT];
-	}*/
-
-    GPUPack.BG.Buffered = IPPU.TileCached [TILE_4BIT];
-    GPUPack.BG.NameSelect = PPUPack.PPU.OBJNameSelect;
-    GPUPack.BG.DirectColourMode = FALSE;
-
-/*   if (GPUPack.GFX.OBJList[0]<0) return;
-    int I = 0;
-    while (GPUPack.GFX.OBJList[++I]>=0);
-    for (int S = GPUPack.GFX.OBJList [--I]; I >= 0; S = GPUPack.GFX.OBJList [--I])*/
-    int I = 0;
-    for (int S = GPUPack.GFX.OBJList [I++]; S >= 0; S = GPUPack.GFX.OBJList [I++])
-    {
-		int VPos = GPUPack.GFX.VPositions [S];
-		int Size = GPUPack.GFX.Sizes[S];
-		int TileInc = 1;
-		int Offset;
-
-
-		if ((PPUPack.PPU.OBJ[S].Priority!=prio)&&(prio!=-1))
-			continue;
-		if (VPos + Size <= (int) GPUPack.GFX.StartY || VPos > (int) GPUPack.GFX.EndY)
-		    continue;
-
-		BaseTile = PPUPack.PPU.OBJ[S].Name | (PPUPack.PPU.OBJ[S].Palette << 10);
-
-		if (PPUPack.PPU.OBJ[S].HFlip)
-		{
-	    	BaseTile += ((Size >> 3) - 1) | H_FLIP;
-		    TileInc = -1;
-		}
-		if (PPUPack.PPU.OBJ[S].VFlip)
-		    BaseTile |= V_FLIP;
-
-		int clipcount = GPUPack.GFX.pCurrentClip->Count [4];
-		if (!clipcount)
-		    clipcount = 1;
-
-		for (int clip = 0; clip < clipcount; clip++)
-		{
-		    int Left; 
-		    int Right;
-		    if (!GPUPack.GFX.pCurrentClip->Count [4])
-		    {
-				Left = 0;
-				Right = 256;
-		    }
-		    else
-	    	{
-				Left = GPUPack.GFX.pCurrentClip->Left [clip][4];
-				Right = GPUPack.GFX.pCurrentClip->Right [clip][4];
-	    	}
-
-		    if (Right <= Left || PPUPack.PPU.OBJ[S].HPos + Size <= Left ||
-			PPUPack.PPU.OBJ[S].HPos >= Right)
-			continue;
-
-		    for (int Y = 0; Y < Size; Y += 8)
-		    {
-				if (VPos + Y + 7 >= (int) GPUPack.GFX.StartY && VPos + Y <= (int) GPUPack.GFX.EndY)
-				{
-				    int StartLine;
-				    int TileLine;
-				    int LineCount;
-				    int Last;
-			    			    
-				    if ((StartLine = VPos + Y) < (int) GPUPack.GFX.StartY)
-				    {
-						StartLine = GPUPack.GFX.StartY - StartLine;
-						LineCount = 8 - StartLine;
-				    }
-				    else
-				    {
-						StartLine = 0;
-						LineCount = 8;
-				    }
-				    if ((Last = VPos + Y + 7 - GPUPack.GFX.EndY) > 0)
-					if ((LineCount -= Last) <= 0)
-					    break;
-
-					TileLine = StartLine;// << 3;
-					OGP32 = (VPos + Y + StartLine)*256;
-				    if (!PPUPack.PPU.OBJ[S].VFlip)
-						Tile = BaseTile + (Y << 1);
-				    else
-						Tile = BaseTile + ((Size - Y - 8) << 1);
-
-				    int Middle = Size >> 3;
-				    if (PPUPack.PPU.OBJ[S].HPos < Left)
-				    {
-						Tile += ((Left - PPUPack.PPU.OBJ[S].HPos) >> 3) * TileInc;
-						Middle -= (Left - PPUPack.PPU.OBJ[S].HPos) >> 3;
-						OGP32 += Left ;
-						if ((Offset = (Left - PPUPack.PPU.OBJ[S].HPos) & 7))
-						{
-						    OGP32 -= Offset ;
-						    int W = 8 - Offset;
-						    int Width = Right - Left;
-						    if (W > Width)
-							W = Width;
-					    	ptrDrawClippedTileNew(Tile, OGP32, Offset, W,TileLine, LineCount);
-
-			    
-						    if (W >= Width)
-								continue;
-						    Tile += TileInc;
-						    Middle--;
-						    OGP32 += 8 ;
-						}	
-		    		}
-				    else
-						OGP32 += PPUPack.PPU.OBJ[S].HPos;
-
-				    if (PPUPack.PPU.OBJ[S].HPos + Size >= Right)
-				    {
-						Middle -= ((PPUPack.PPU.OBJ[S].HPos + Size + 7) - Right) >> 3;
-						Offset = (Right - (PPUPack.PPU.OBJ[S].HPos + Size)) & 7;
-				    }
-				    else
-						Offset = 0;
-
-				    for (int X = 0; X < Middle; X++, OGP32 += 8 , Tile += TileInc)
-				    {
-						ptrDrawTileNew (Tile, OGP32, TileLine, LineCount);
-				    }
-				    if (Offset)
-				    {
-						ptrDrawClippedTileNew (Tile, OGP32, 0, Offset,TileLine, LineCount);
-				    }
-				}
-		    }
-		}
-    }
-}
-
-void DrawBackgroundOffsetNew (uint32 BGMode, uint32 bg, uint32 prio)
-{
-    CHECK_SOUND();
-
-    uint32 Tile;
-    uint16 *SC0;
-    uint16 *SC1;
-    uint16 *SC2;
-    uint16 *SC3;
-    uint16 *BPS0;
-    uint16 *BPS1;
-    uint16 *BPS2;
-    uint16 *BPS3;
-    uint32 Width;
-    int VOffsetOffset = BGMode == 4 ? 0 : 32;
-    
-    GPUPack.BG.StartPalette = 0;
-
-    BPS0 = (uint16 *) &VRAM[PPUPack.PPU.BG[2].SCBase << 1];
-
-    if (PPUPack.PPU.BG[2].SCSize & 1)
-	BPS1 = BPS0 + 1024;
-    else
-	BPS1 = BPS0;
-
-    if (PPUPack.PPU.BG[2].SCSize & 2)
-	BPS2 = BPS1 + 1024;
-    else
-	BPS2 = BPS0;
-
-    if (PPUPack.PPU.BG[2].SCSize & 1)
-	BPS3 = BPS2 + 1024;
-    else
-	BPS3 = BPS2;
-    
-    SC0 = (uint16 *) &VRAM[PPUPack.PPU.BG[bg].SCBase << 1];
-
-    if (PPUPack.PPU.BG[bg].SCSize & 1)
-	SC1 = SC0 + 1024;
-    else
-	SC1 = SC0;
-
-    if (PPUPack.PPU.BG[bg].SCSize & 2)
-	SC2 = SC1 + 1024;
-    else
-	SC2 = SC0;
-    if (PPUPack.PPU.BG[bg].SCSize & 1)
-	SC3 = SC2 + 1024;
-    else
-	SC3 = SC2;
-
-    static const int Lines = 1;
-    int OffsetMask;
-    int OffsetShift;
-    int OffsetEnableMask = 1 << (bg + 13);
-
-    if (GPUPack.BG.TileSize == 16)
-    {
-		OffsetMask = 0x3ff;
-		OffsetShift = 4;
-    }
-    else
-    {
-		OffsetMask = 0x1ff;
-		OffsetShift = 3;
-    }
-
-    for (uint32 Y = GPUPack.GFX.StartY; Y <= GPUPack.GFX.EndY; Y++)
-    {
-	uint32 VOff = LineData [Y].BG[2].VOffset;
-	uint32 HOff = LineData [Y].BG[2].HOffset;
-	int VirtAlign;
-	int ScreenLine = VOff >> 3;
-	int t1;
-	int t2;
-	uint16 *s0;
-	uint16 *s1;
-	uint16 *s2;
-
-	if (ScreenLine & 0x20)
-	    s1 = BPS2, s2 = BPS3;
-	else
-	    s1 = BPS0, s2 = BPS1;
-
-	s1 += (ScreenLine & 0x1f) << 5;
-	s2 += (ScreenLine & 0x1f) << 5;
-
-	int clipcount = GPUPack.GFX.pCurrentClip->Count [bg];
-	if (!clipcount)
-	    clipcount = 1;
-
-	for (int clip = 0; clip < clipcount; clip++)
-	{
-	    uint32 Left;
-	    uint32 Right;
-
-	    if (!GPUPack.GFX.pCurrentClip->Count [bg])
-	    {
-		Left = 0;
-		Right = 256;
-	    }
-	    else
-	    {
-		Left = GPUPack.GFX.pCurrentClip->Left [clip][bg];
-		Right = GPUPack.GFX.pCurrentClip->Right [clip][bg];
-
-		if (Right <= Left)
-		    continue;
-	    }
-
-	    uint32 VOffset;
-	    uint32 HOffset;
-	    uint32 Offset;
-	    uint32 HPos;
-	    uint32 Quot;
-	    uint32 Count;
-	    uint16 *t;
-	    uint32 Quot2;
-	    uint32 VCellOffset;
-	    uint32 HCellOffset;
-	    uint16 *b1;
-	    uint16 *b2;
-	    uint32 TotalCount = 0;
-	    uint32 MaxCount = 8;
-
-	    uint32 sGP32 = Left  + Y*256;
-	    bool8 left_hand_edge = (Left == 0);
-	    Width = Right - Left;
-
-	    if (Left & 7)
-		MaxCount = 8 - (Left & 7);
-
-	    while (Left < Right) 
-	    {
-		if (left_hand_edge)
-		{
-		    // The SNES offset-per-tile background mode has a
-		    // hardware limitation that the offsets cannot be set
-		    // for the tile at the left-hand edge of the screen.
-		    VOffset = LineData [Y].BG[bg].VOffset;
-		    HOffset = LineData [Y].BG[bg].HOffset;
-		    left_hand_edge = FALSE;
+			if (!(CPU.AutoSaveTimer = Settings.AutoSaveDelay * Memory.ROMFramesPerSecond))
+				CPU.SRAMModified = FALSE;
 		}
 		else
 		{
-		    // All subsequent offset tile data is shifted left by one,
-		    // hence the - 1 below.
-		    Quot2 = ((HOff + Left - 1) & OffsetMask) >> 3;
-
-		    if (Quot2 > 31)
-			s0 = s2 + (Quot2 & 0x1f);
-		    else
-			s0 = s1 + Quot2;
-
-		    HCellOffset = READ_2BYTES (s0);
-
-		    if (BGMode == 4)
-		    {
-			VOffset = LineData [Y].BG[bg].VOffset;
-			HOffset = LineData [Y].BG[bg].HOffset;
-			if ((HCellOffset & OffsetEnableMask))
+			if (!--CPU.AutoSaveTimer)
 			{
-			    if (HCellOffset & 0x8000)
-				VOffset = HCellOffset + 1;
-			    else
-				HOffset = HCellOffset;
+				S9xAutoSaveSRAM();
+				CPU.SRAMModified = FALSE;
 			}
-		    }
-		    else
-		    {
-			VCellOffset = READ_2BYTES (s0 + VOffsetOffset);
-			if ((VCellOffset & OffsetEnableMask))
-			    VOffset = VCellOffset + 1;
-			else
-			    VOffset = LineData [Y].BG[bg].VOffset;
-
-			if ((HCellOffset & OffsetEnableMask))
-			    HOffset = HCellOffset;
-			else
-			    HOffset = LineData [Y].BG[bg].HOffset - 
-				      Settings.StrikeGunnerOffsetHack;
-		    }
-		}
-		VirtAlign = ((Y + VOffset) & 7);
-		ScreenLine = (VOffset + Y) >> OffsetShift;
-
-		if (((VOffset + Y) & 15) > 7)
-		{
-		    t1 = 16;
-		    t2 = 0;
-		}
-		else
-		{
-		    t1 = 0;
-		    t2 = 16;
-		}
-
-		if (ScreenLine & 0x20)
-		    b1 = SC2, b2 = SC3;
-		else
-		    b1 = SC0, b2 = SC1;
-
-		b1 += (ScreenLine & 0x1f) << 5;
-		b2 += (ScreenLine & 0x1f) << 5;
-
-		HPos = (HOffset + Left) & OffsetMask;
-
-		Quot = HPos >> 3;
-
-		if (GPUPack.BG.TileSize == 8)
-		{
-		    if (Quot > 31)
-			t = b2 + (Quot & 0x1f);
-		    else
-			t = b1 + Quot;
-		}
-		else
-		{
-		    if (Quot > 63)
-			t = b2 + ((Quot >> 1) & 0x1f);
-		    else
-			t = b1 + (Quot >> 1);
-		}
-
-		if (MaxCount + TotalCount > Width)
-		    MaxCount = Width - TotalCount;
-
-		Offset = HPos & 7;
-
-		Count = 8 - Offset;
-		if (Count > MaxCount)
-		    Count = MaxCount;
-
-		sGP32 -= Offset;
-		Tile = READ_2BYTES(t);
-//		GPUPack.GFX.Z1 = GPUPack.GFX.Z2 = depths [(Tile & 0x2000) >> 13];
-
-		if (((Tile&0x2000)>>13)==prio)
-		{
-			if (GPUPack.BG.TileSize == 8)
-			     ptrDrawClippedTileNew (Tile, sGP32, Offset, Count, VirtAlign, Lines);
-			else
-			{
-			    if (!(Tile & (V_FLIP | H_FLIP)))
-			    {
-					// Normal, unflipped
-					ptrDrawClippedTileNew (Tile + t1 + (Quot & 1),sGP32, Offset, Count, VirtAlign, Lines);
-			    }
-			    else
-			    if (Tile & H_FLIP)
-			    {
-					if (Tile & V_FLIP)
-					{
-				    // H & V flip
-					    ptrDrawClippedTileNew (Tile + t2 + 1 - (Quot & 1),sGP32, Offset, Count, VirtAlign, Lines);
-					}
-					else
-					{
-					    // H flip only
-					    ptrDrawClippedTileNew (Tile + t1 + 1 - (Quot & 1), sGP32, Offset, Count, VirtAlign, Lines);
-					}
-			    }
-			    else
-			    {
-					// V flip only
-						ptrDrawClippedTileNew (Tile + t2 + (Quot & 1),sGP32, Offset, Count, VirtAlign, Lines);
-			    }
-			}
-		}
-
-		Left += Count;
-		TotalCount += Count;
-		sGP32 += (Offset + Count) ;
-		MaxCount = 8;
 		}
 	}
-    }
 }
 
-void DrawBackgroundMode5New (uint32 /* BGMODE */, uint32 bg, uint32 prio)
+void RenderLine (uint8 C)
 {
-	CHECK_SOUND();
-
-    GPUPack.GFX.Pitch = GPUPack.GFX.RealPitch;
-    GPUPack.GFX.PPL = GPUPack.GFX.PPLx2 >> 1;
-
-    uint32 Tile;
-    uint16 *SC0;
-    uint16 *SC1;
-    uint16 *SC2;
-    uint16 *SC3;
-    uint32 Width;
-    
-    GPUPack.BG.StartPalette = 0;
-
-    SC0 = (uint16 *) &VRAM[PPUPack.PPU.BG[bg].SCBase << 1];
-
-    if ((PPUPack.PPU.BG[bg].SCSize & 1))
-	SC1 = SC0 + 1024;
-    else
-	SC1 = SC0;
-
-    if ((PPUPack.PPU.BG[bg].SCSize & 2))
-	SC2 = SC1 + 1024;
-    else
-	SC2 = SC0;
-
-    if ((PPUPack.PPU.BG[bg].SCSize & 1))
-	SC3 = SC2 + 1024;
-    else
-	SC3 = SC2;
-    
-    int Lines;
-//    int endy = IPPU.LatchedInterlace ? GPUPack.GFX.EndY << 1 : GPUPack.GFX.EndY;
-    int endy = GPUPack.GFX.EndY;
-
-//    for (int Y = IPPU.LatchedInterlace ? GPUPack.GFX.StartY << 1 : GPUPack.GFX.StartY; Y <= endy; Y += Lines)
-    for (int Y = GPUPack.GFX.StartY; Y <= endy; Y += Lines)
-    {
-//	int y = IPPU.LatchedInterlace ? (Y >> 1) : Y;
-	int y = Y;
-	uint32 VOffset = LineData [y].BG[bg].VOffset;
-	uint32 HOffset = LineData [y].BG[bg].HOffset;
-	int VirtAlign = (Y + VOffset) & 7;
-	
-	for (Lines = 1; Lines < 8 - VirtAlign; Lines++)
-	    if ((VOffset != LineData [y + Lines].BG[bg].VOffset) ||
-		(HOffset != LineData [y + Lines].BG[bg].HOffset))
-		break;
-
-	HOffset <<= 1;
-	if (Y + Lines > endy)
-	    Lines = endy + 1 - Y;
-//	VirtAlign <<= 3;
-	
-	int ScreenLine = (VOffset + Y) >> (GPUPack.BG.TileSize == 16 ? 4 : 3);
-	int t1;
-	int t2;
-	if (((VOffset + Y) & 15) > 7)
+	if (IPPU.RenderThisFrame)
 	{
-	    t1 = 16;
-	    t2 = 0;
+		LineData[C].BG[0].VOffset = PPU.BG[0].VOffset + 1;
+		LineData[C].BG[0].HOffset = PPU.BG[0].HOffset;
+		LineData[C].BG[1].VOffset = PPU.BG[1].VOffset + 1;
+		LineData[C].BG[1].HOffset = PPU.BG[1].HOffset;
+
+		if (PPU.BGMode == 7)
+		{
+			S9xPPULatchM7(PPU.M7HOFSLatch, PPU.M7HOFS, PPU.M7HOFSLatched);
+			S9xPPULatchM7(PPU.M7VOFSLatch, PPU.M7VOFS, PPU.M7VOFSLatched);
+			S9xPPULatchM7(PPU.CentreXLatch, PPU.CentreX, PPU.CentreXLatched);
+			S9xPPULatchM7(PPU.CentreYLatch, PPU.CentreY, PPU.CentreYLatched);
+
+			struct SLineMatrixData *p = &LineMatrixData[C];
+			p->MatrixA = PPU.MatrixA;
+			p->MatrixB = PPU.MatrixB;
+			p->MatrixC = PPU.MatrixC;
+			p->MatrixD = PPU.MatrixD;
+			p->CentreX = PPU.CentreXLatch;
+			p->CentreY = PPU.CentreYLatch;
+			p->M7HOFS  = PPU.M7HOFSLatch;
+			p->M7VOFS  = PPU.M7VOFSLatch;
+		}
+		else
+		{
+			LineData[C].BG[2].VOffset = PPU.BG[2].VOffset + 1;
+			LineData[C].BG[2].HOffset = PPU.BG[2].HOffset;
+			LineData[C].BG[3].VOffset = PPU.BG[3].VOffset + 1;
+			LineData[C].BG[3].HOffset = PPU.BG[3].HOffset;
+		}
+
+		IPPU.CurrentLine = C + 1;
 	}
 	else
 	{
-	    t1 = 0;
-	    t2 = 16;
+		// if we're not rendering this frame, we still need to update this
+		// XXX: Check ForceBlank? Or anything else?
+		if (IPPU.OBJChanged)
+			SetupOBJ();
+		PPU.RangeTimeOver |= GFX.OBJLines[C].RTOFlags;
 	}
-	uint16 *b1;
-	uint16 *b2;
+}
 
-	if (ScreenLine & 0x20)
-	    b1 = SC2, b2 = SC3;
-	else
-	    b1 = SC0, b2 = SC1;
+static inline void RenderScreen (bool8 sub)
+{
+	uint8	BGActive;
+	int		D;
 
-	b1 += (ScreenLine & 0x1f) << 5;
-	b2 += (ScreenLine & 0x1f) << 5;
-
-	int clipcount = GPUPack.GFX.pCurrentClip->Count [bg];
-	if (!clipcount)
-	    clipcount = 1;
-	for (int clip = 0; clip < clipcount; clip++)
+	if (!sub)
 	{
-	    int Left;
-	    int Right;
+		GFX.S = GFX.Screen;
+		if (GFX.DoInterlace && S9xInterlaceField())
+			GFX.S += GFX.RealPPL;
+		GFX.DB = GFX.ZBuffer;
+		GFX.Clip = IPPU.Clip[0];
+		BGActive = Memory.FillRAM[0x212c] & ~Settings.BG_Forced;
+		D = 32;
+	}
+	else
+	{
+		GFX.S = GFX.SubScreen;
+		GFX.DB = GFX.SubZBuffer;
+		GFX.Clip = IPPU.Clip[1];
+		BGActive = Memory.FillRAM[0x212d] & ~Settings.BG_Forced;
+		D = (Memory.FillRAM[0x2130] & 2) << 4; // 'do math' depth flag
+	}
 
-	    if (!GPUPack.GFX.pCurrentClip->Count [bg])
-	    {
-			Left = 0;
-			Right = 512;
-	    }
-	    else
-	    {
-			Left = GPUPack.GFX.pCurrentClip->Left [clip][bg] * 2;
-			Right = GPUPack.GFX.pCurrentClip->Right [clip][bg] * 2;
+	if (BGActive & 0x10)
+	{
+		BG.TileAddress = PPU.OBJNameBase;
+		BG.NameSelect = PPU.OBJNameSelect;
+		BG.EnableMath = !sub && (Memory.FillRAM[0x2131] & 0x10);
+		BG.StartPalette = 128;
+		S9xSelectTileConverter(4, FALSE, sub, FALSE);
+		S9xSelectTileRenderers(PPU.BGMode, sub, TRUE);
+		DrawOBJS(D + 4);
+	}
 
-			if (Right <= Left)
-			    continue;
-	    }
+	BG.NameSelect = 0;
+	S9xSelectTileRenderers(PPU.BGMode, sub, FALSE);
 
-	    uint32 sGP32 = (Left>>1) + Y*256;
-	    uint32 HPos = (HOffset + Left ) & 0x3ff;
+	#define DO_BG(n, pal, depth, hires, offset, Zh, Zl, voffoff) \
+		if (BGActive & (1 << n)) \
+		{ \
+			BG.StartPalette = pal; \
+			BG.EnableMath = !sub && (Memory.FillRAM[0x2131] & (1 << n)); \
+			BG.TileSizeH = (!hires && PPU.BG[n].BGSize) ? 16 : 8; \
+			BG.TileSizeV = (PPU.BG[n].BGSize) ? 16 : 8; \
+			S9xSelectTileConverter(depth, hires, sub, PPU.BGMosaic[n]); \
+			\
+			if (offset) \
+			{ \
+				BG.OffsetSizeH = (!hires && PPU.BG[2].BGSize) ? 16 : 8; \
+				BG.OffsetSizeV = (PPU.BG[2].BGSize) ? 16 : 8; \
+				\
+				if (PPU.BGMosaic[n] && (hires || PPU.Mosaic > 1)) \
+					DrawBackgroundOffsetMosaic(n, D + Zh, D + Zl, voffoff); \
+				else \
+					DrawBackgroundOffset(n, D + Zh, D + Zl, voffoff); \
+			} \
+			else \
+			{ \
+				if (PPU.BGMosaic[n] && (hires || PPU.Mosaic > 1)) \
+					DrawBackgroundMosaic(n, D + Zh, D + Zl); \
+				else \
+					DrawBackground(n, D + Zh, D + Zl); \
+			} \
+		}
 
-	    uint32 Quot = HPos >> 3;
-	    uint32 Count = 0;
-	    
-	    uint16 *t;
-	    if (Quot > 63)
-		t = b2 + ((Quot >> 1) & 0x1f);
-	    else
-		t = b1 + (Quot >> 1);
+	switch (PPU.BGMode)
+	{
+		case 0:
+			DO_BG(0,  0, 2, FALSE, FALSE, 15, 11, 0);
+			DO_BG(1, 32, 2, FALSE, FALSE, 14, 10, 0);
+			DO_BG(2, 64, 2, FALSE, FALSE,  7,  3, 0);
+			DO_BG(3, 96, 2, FALSE, FALSE,  6,  2, 0);
+			break;
 
-	    Width = Right - Left;
-	    // Left hand edge clipped tile
-	    if (HPos & 7)
-	    {
-			int Offset = (HPos & 7);
-			Count = 8 - Offset;
-			if (Count > Width)
-			    Count = Width;
-			sGP32 -= (Offset>>1); 
-			Tile = READ_2BYTES (t);
-	//		GPUPack.GFX.Z1 = GPUPack.GFX.Z2 = depths [(Tile & 0x2000) >> 13];
+		case 1:
+			DO_BG(0,  0, 4, FALSE, FALSE, 15, 11, 0);
+			DO_BG(1,  0, 4, FALSE, FALSE, 14, 10, 0);
+			DO_BG(2,  0, 2, FALSE, FALSE, (PPU.BG3Priority ? 17 : 7), 3, 0);
+			break;
 
-			if (((Tile & 0x2000) >> 13)==prio)
+		case 2:
+			DO_BG(0,  0, 4, FALSE, TRUE,  15,  7, 8);
+			DO_BG(1,  0, 4, FALSE, TRUE,  11,  3, 8);
+			break;
+
+		case 3:
+			DO_BG(0,  0, 8, FALSE, FALSE, 15,  7, 0);
+			DO_BG(1,  0, 4, FALSE, FALSE, 11,  3, 0);
+			break;
+
+		case 4:
+			DO_BG(0,  0, 8, FALSE, TRUE,  15,  7, 0);
+			DO_BG(1,  0, 2, FALSE, TRUE,  11,  3, 0);
+			break;
+
+		case 5:
+			DO_BG(0,  0, 4, TRUE,  FALSE, 15,  7, 0);
+			DO_BG(1,  0, 2, TRUE,  FALSE, 11,  3, 0);
+			break;
+
+		case 6:
+			DO_BG(0,  0, 4, TRUE,  TRUE,  15,  7, 8);
+			break;
+
+		case 7:
+			if (BGActive & 0x01)
 			{
-				if (GPUPack.BG.TileSize == 8)
-				{
-				    if (!(Tile & H_FLIP))
-				    {
-						// Normal, unflipped
-						ptrDrawHiResClippedTileNew (Tile + (Quot & 1),sGP32, Offset, Count, VirtAlign, Lines);
-				    }
-				    else
-				    {
-						// H flip
-						ptrDrawHiResClippedTileNew (Tile + 1 - (Quot & 1),sGP32, Offset, Count, VirtAlign, Lines);
-				    }
-				}
+				BG.EnableMath = !sub && (Memory.FillRAM[0x2131] & 1);
+				DrawBackgroundMode7(0, GFX.DrawMode7BG1Math, GFX.DrawMode7BG1Nomath, D);
+			}
+
+			if ((Memory.FillRAM[0x2133] & 0x40) && (BGActive & 0x02))
+			{
+				BG.EnableMath = !sub && (Memory.FillRAM[0x2131] & 2);
+				DrawBackgroundMode7(1, GFX.DrawMode7BG2Math, GFX.DrawMode7BG2Nomath, D);
+			}
+
+			break;
+	}
+
+	#undef DO_BG
+
+	BG.EnableMath = !sub && (Memory.FillRAM[0x2131] & 0x20);
+
+	DrawBackdrop();
+}
+
+void S9xUpdateScreen (void)
+{
+	if (IPPU.OBJChanged || IPPU.InterlaceOBJ)
+		SetupOBJ();
+
+	// XXX: Check ForceBlank? Or anything else?
+	PPU.RangeTimeOver |= GFX.OBJLines[GFX.EndY].RTOFlags;
+
+	GFX.StartY = IPPU.PreviousLine;
+	if ((GFX.EndY = IPPU.CurrentLine - 1) >= PPU.ScreenHeight)
+		GFX.EndY = PPU.ScreenHeight - 1;
+
+	if (!PPU.ForcedBlanking)
+	{
+		// If force blank, may as well completely skip all this. We only did
+		// the OBJ because (AFAWK) the RTO flags are updated even during force-blank.
+
+		if (PPU.RecomputeClipWindows)
+		{
+			S9xComputeClipWindows();
+			PPU.RecomputeClipWindows = FALSE;
+		}
+
+#ifdef __PSP__
+		if (os9x_softrendering >= 2)
+		{
+			GPUPack.GFX.r2131 = Memory.FillRAM[0x2131];
+			GPUPack.GFX.r212c = Memory.FillRAM[0x212c];
+			GPUPack.GFX.r212d = Memory.FillRAM[0x212d];
+			GPUPack.GFX.r2130 = Memory.FillRAM[0x2130];
+			GPUPack.GFX.Pseudo = (Memory.FillRAM[0x2133] & 8) != 0 &&
+				(GPUPack.GFX.r212c & 15) != (GPUPack.GFX.r212d & 15) &&
+				(GPUPack.GFX.r2131 & 0x3f) == 0;
+			if (os9x_softrendering == 3)
+				pspS9xUpdateScreenFix();
+			else
+				pspS9xUpdateScreen();
+			IPPU.PreviousLine = IPPU.CurrentLine;
+			return;
+		}
+#endif
+
+		if (!IPPU.DoubleWidthPixels && (PPU.BGMode == 5 || PPU.BGMode == 6 || IPPU.PseudoHires))
+		{
+			// Have to back out of the regular speed hack
+			for (uint32 y = 0; y < GFX.StartY; y++)
+			{
+				uint16	*p = GFX.Screen + y * GFX.PPL + 255;
+				uint16	*q = GFX.Screen + y * GFX.PPL + 510;
+
+				for (int x = 255; x >= 0; x--, p--, q -= 2)
+					*q = *(q + 1) = *p;
+			}
+
+			IPPU.DoubleWidthPixels = TRUE;
+			IPPU.RenderedScreenWidth = 512;
+		}
+
+		if (!IPPU.DoubleHeightPixels && IPPU.Interlace && (PPU.BGMode == 5 || PPU.BGMode == 6))
+		{
+			IPPU.DoubleHeightPixels = TRUE;
+			IPPU.RenderedScreenHeight = PPU.ScreenHeight << 1;
+			GFX.PPL = GFX.RealPPL << 1;
+			GFX.DoInterlace = 2;
+
+			for (int32 y = (int32) GFX.StartY - 2; y >= 0; y--)
+				memmove(GFX.Screen + (y + 1) * GFX.PPL, GFX.Screen + y * GFX.RealPPL, GFX.PPL * sizeof(uint16));
+		}
+
+		if ((Memory.FillRAM[0x2130] & 0x30) != 0x30 && (Memory.FillRAM[0x2131] & 0x3f))
+			GFX.FixedColour = BUILD_PIXEL(IPPU.XB[PPU.FixedColourRed], IPPU.XB[PPU.FixedColourGreen], IPPU.XB[PPU.FixedColourBlue]);
+
+		if (PPU.BGMode == 5 || PPU.BGMode == 6 || IPPU.PseudoHires ||
+			((Memory.FillRAM[0x2130] & 0x30) != 0x30 && (Memory.FillRAM[0x2130] & 2) && (Memory.FillRAM[0x2131] & 0x3f) && (Memory.FillRAM[0x212d] & 0x1f)))
+			// If hires (Mode 5/6 or pseudo-hires) or math is to be done
+			// involving the subscreen, then we need to render the subscreen...
+			RenderScreen(TRUE);
+
+		RenderScreen(FALSE);
+	}
+	else
+	{
+		const uint16	black = BUILD_PIXEL(0, 0, 0);
+
+		GFX.S = GFX.Screen + GFX.StartY * GFX.PPL;
+		if (GFX.DoInterlace && S9xInterlaceField())
+			GFX.S += GFX.RealPPL;
+
+		for (uint32 l = GFX.StartY; l <= GFX.EndY; l++, GFX.S += GFX.PPL)
+			for (int x = 0; x < IPPU.RenderedScreenWidth; x++)
+				GFX.S[x] = black;
+	}
+
+	IPPU.PreviousLine = IPPU.CurrentLine;
+}
+
+static void SetupOBJ (void)
+{
+	int	SmallWidth, SmallHeight, LargeWidth, LargeHeight;
+
+	switch (PPU.OBJSizeSelect)
+	{
+		case 0:
+			SmallWidth = SmallHeight = 8;
+			LargeWidth = LargeHeight = 16;
+			break;
+
+		case 1:
+			SmallWidth = SmallHeight = 8;
+			LargeWidth = LargeHeight = 32;
+			break;
+
+		case 2:
+			SmallWidth = SmallHeight = 8;
+			LargeWidth = LargeHeight = 64;
+			break;
+
+		case 3:
+			SmallWidth = SmallHeight = 16;
+			LargeWidth = LargeHeight = 32;
+			break;
+
+		case 4:
+			SmallWidth = SmallHeight = 16;
+			LargeWidth = LargeHeight = 64;
+			break;
+
+		case 5:
+		default:
+			SmallWidth = SmallHeight = 32;
+			LargeWidth = LargeHeight = 64;
+			break;
+
+		case 6:
+			SmallWidth = 16; SmallHeight = 32;
+			LargeWidth = 32; LargeHeight = 64;
+			break;
+
+		case 7:
+			SmallWidth = 16; SmallHeight = 32;
+			LargeWidth = LargeHeight = 32;
+			break;
+	}
+
+	int	inc = IPPU.InterlaceOBJ ? 2 : 1;
+
+	int startline = (IPPU.InterlaceOBJ && S9xInterlaceField()) ? 1 : 0;
+
+	// OK, we have three cases here. Either there's no priority, priority is
+	// normal FirstSprite, or priority is FirstSprite+Y. The first two are
+	// easy, the last is somewhat more ... interesting. So we split them up.
+
+	int		Height;
+	uint8	S;
+	int sprite_limit = (Settings.MaxSpriteTilesPerLine == 128) ? 128 : 32;
+
+	if (!PPU.OAMPriorityRotation || !(PPU.OAMFlip & PPU.OAMAddr & 1)) // normal case
+	{
+		uint8	LineOBJ[SNES_HEIGHT_EXTENDED];
+		memset(LineOBJ, 0, sizeof(LineOBJ));
+
+		for (int i = 0; i < SNES_HEIGHT_EXTENDED; i++)
+		{
+			GFX.OBJLines[i].RTOFlags = 0;
+			GFX.OBJLines[i].Tiles = Settings.MaxSpriteTilesPerLine;
+			for (int j = 0; j < sprite_limit; j++)
+				GFX.OBJLines[i].OBJ[j].Sprite = -1;
+		}
+
+		uint8	FirstSprite = PPU.FirstSprite;
+		S = FirstSprite;
+
+		do
+		{
+			if (PPU.OBJ[S].Size)
+			{
+				GFX.OBJWidths[S] = LargeWidth;
+				Height = LargeHeight;
+			}
+			else
+			{
+				GFX.OBJWidths[S] = SmallWidth;
+				Height = SmallHeight;
+			}
+
+			int	HPos = PPU.OBJ[S].HPos;
+			if (HPos == -256)
+				HPos = 0;
+
+			if (HPos > -GFX.OBJWidths[S] && HPos <= 256)
+			{
+				if (HPos < 0)
+					GFX.OBJVisibleTiles[S] = (GFX.OBJWidths[S] + HPos + 7) >> 3;
+				else if (HPos + GFX.OBJWidths[S] > 255)
+					GFX.OBJVisibleTiles[S] = (256 - HPos + 7) >> 3;
 				else
+					GFX.OBJVisibleTiles[S] = GFX.OBJWidths[S] >> 3;
+
+				for (uint8 line = startline, Y = (uint8) (PPU.OBJ[S].VPos & 0xff); line < Height; Y++, line += inc)
 				{
-				    if (!(Tile & (V_FLIP | H_FLIP)))
-				    {
-						// Normal, unflipped
-						ptrDrawHiResClippedTileNew (Tile + t1 + (Quot & 1),sGP32, Offset, Count, VirtAlign, Lines);
-				    }
-				    else
-				    if (Tile & H_FLIP)
-				    {
-						if (Tile & V_FLIP)
+					if (Y >= SNES_HEIGHT_EXTENDED)
+						continue;
+
+					if (LineOBJ[Y] >= sprite_limit)
+					{
+						GFX.OBJLines[Y].RTOFlags |= 0x40;
+						continue;
+					}
+
+					GFX.OBJLines[Y].Tiles -= GFX.OBJVisibleTiles[S];
+					if (GFX.OBJLines[Y].Tiles < 0)
+						GFX.OBJLines[Y].RTOFlags |= 0x80;
+
+					GFX.OBJLines[Y].OBJ[LineOBJ[Y]].Sprite = S;
+					if (PPU.OBJ[S].VFlip)
+						// Yes, Width not Height. It so happens that the
+						// sprites with H=2*W flip as two WxW sprites.
+						GFX.OBJLines[Y].OBJ[LineOBJ[Y]].Line = line ^ (GFX.OBJWidths[S] - 1);
+					else
+						GFX.OBJLines[Y].OBJ[LineOBJ[Y]].Line = line;
+
+					LineOBJ[Y]++;
+				}
+			}
+
+			S = (S + 1) & 0x7f;
+		} while (S != FirstSprite);
+
+		for (int Y = 1; Y < SNES_HEIGHT_EXTENDED; Y++)
+			GFX.OBJLines[Y].RTOFlags |= GFX.OBJLines[Y - 1].RTOFlags;
+	}
+	else // evil FirstSprite+Y case
+	{
+		// First, find out which sprites are on which lines
+		uint8 OBJOnLine[SNES_HEIGHT_EXTENDED][128];
+		// memset(OBJOnLine, 0, sizeof(OBJOnLine));
+		/* Hold on here, that's a lot of bytes to initialise at once!
+		 * So we only initialise them per line, as needed. [Neb]
+		 * Bonus: We can quickly avoid looping if a line has no OBJs.
+		 */
+        bool8 AnyOBJOnLine[SNES_HEIGHT_EXTENDED];
+        memset(AnyOBJOnLine, FALSE, sizeof(AnyOBJOnLine)); // better
+
+		for (S = 0; S < 128; S++)
+		{
+			if (PPU.OBJ[S].Size)
+			{
+				GFX.OBJWidths[S] = LargeWidth;
+				Height = LargeHeight;
+			}
+			else
+			{
+				GFX.OBJWidths[S] = SmallWidth;
+				Height = SmallHeight;
+			}
+
+			int	HPos = PPU.OBJ[S].HPos;
+			if (HPos == -256)
+				HPos = 256;
+
+			if (HPos > -GFX.OBJWidths[S] && HPos <= 256)
+			{
+				if (HPos < 0)
+					GFX.OBJVisibleTiles[S] = (GFX.OBJWidths[S] + HPos + 7) >> 3;
+				else if (HPos + GFX.OBJWidths[S] >= 257)
+					GFX.OBJVisibleTiles[S] = (257 - HPos + 7) >> 3;
+				else
+					GFX.OBJVisibleTiles[S] = GFX.OBJWidths[S] >> 3;
+
+				for (uint8 line = startline, Y = (uint8) (PPU.OBJ[S].VPos & 0xff); line < Height; Y++, line += inc)
+				{
+					if (Y >= SNES_HEIGHT_EXTENDED)
+						continue;
+
+					if (!AnyOBJOnLine[Y]) {
+						memset(OBJOnLine[Y], 0, sizeof(OBJOnLine[Y]));
+						AnyOBJOnLine[Y] = TRUE;
+					}
+
+					if (PPU.OBJ[S].VFlip)
+						// Yes, Width not Height. It so happens that the
+						// sprites with H=2*W flip as two WxW sprites.
+						OBJOnLine[Y][S] = (line ^ (GFX.OBJWidths[S] - 1)) | 0x80;
+					else
+						OBJOnLine[Y][S] = line | 0x80;
+				}
+			}
+		}
+
+		// Now go through and pull out those OBJ that are actually visible.
+		int	j;
+		for (int Y = 0; Y < SNES_HEIGHT_EXTENDED; Y++)
+		{
+			GFX.OBJLines[Y].RTOFlags = Y ? GFX.OBJLines[Y - 1].RTOFlags : 0;
+			GFX.OBJLines[Y].Tiles = Settings.MaxSpriteTilesPerLine;
+
+			uint8	FirstSprite = (PPU.FirstSprite + Y) & 0x7f;
+			S = FirstSprite;
+			j = 0;
+
+			if (AnyOBJOnLine[Y])
+			{
+				do
+				{
+					if (OBJOnLine[Y][S])
+					{
+						if (j >= sprite_limit)
 						{
-						    // H & V flip
-						    ptrDrawHiResClippedTileNew (Tile + t2 + 1 - (Quot & 1),sGP32, Offset, Count, VirtAlign, Lines);
+							GFX.OBJLines[Y].RTOFlags |= 0x40;
+							break;
+						}
+
+						GFX.OBJLines[Y].Tiles -= GFX.OBJVisibleTiles[S];
+						if (GFX.OBJLines[Y].Tiles < 0)
+							GFX.OBJLines[Y].RTOFlags |= 0x80;
+						GFX.OBJLines[Y].OBJ[j].Sprite = S;
+						GFX.OBJLines[Y].OBJ[j++].Line = OBJOnLine[Y][S] & ~0x80;
+					}
+
+					S = (S + 1) & 0x7f;
+				} while (S != FirstSprite);
+			}
+
+			if (j < sprite_limit)
+				GFX.OBJLines[Y].OBJ[j].Sprite = -1;
+		}
+	}
+
+	IPPU.OBJChanged = FALSE;
+}
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC push_options
+#pragma GCC optimize ("no-tree-vrp")
+#endif
+static void DrawOBJS (int D)
+{
+	void (*DrawTile) (uint32, uint32, uint32, uint32) = NULL;
+	void (*DrawClippedTile) (uint32, uint32, uint32, uint32, uint32, uint32) = NULL;
+
+	int	PixWidth = IPPU.DoubleWidthPixels ? 2 : 1;
+	BG.InterlaceLine = S9xInterlaceField() ? 8 : 0;
+	GFX.Z1 = 2;
+	int sprite_limit = (Settings.MaxSpriteTilesPerLine == 128) ? 128 : 32;
+
+	for (uint32 Y = GFX.StartY, Offset = Y * GFX.PPL; Y <= GFX.EndY; Y++, Offset += GFX.PPL)
+	{
+		int	I = 0;
+		int	tiles = GFX.OBJLines[Y].Tiles;
+
+		for (int S = GFX.OBJLines[Y].OBJ[I].Sprite; S >= 0 && I < sprite_limit; S = GFX.OBJLines[Y].OBJ[++I].Sprite)
+		{
+			tiles += GFX.OBJVisibleTiles[S];
+			if (tiles <= 0)
+				continue;
+
+			int	BaseTile = (((GFX.OBJLines[Y].OBJ[I].Line << 1) + (PPU.OBJ[S].Name & 0xf0)) & 0xf0) | (PPU.OBJ[S].Name & 0x100) | (PPU.OBJ[S].Palette << 10);
+			int	TileX = PPU.OBJ[S].Name & 0x0f;
+			int	TileLine = (GFX.OBJLines[Y].OBJ[I].Line & 7) * 8;
+			int	TileInc = 1;
+
+			if (PPU.OBJ[S].HFlip)
+			{
+				TileX = (TileX + (GFX.OBJWidths[S] >> 3) - 1) & 0x0f;
+				BaseTile |= H_FLIP;
+				TileInc = -1;
+			}
+
+			GFX.Z2 = D + PPU.OBJ[S].Priority * 4;
+
+			int	DrawMode = 3;
+			int	clip = 0, next_clip = -1000;
+			int	X = PPU.OBJ[S].HPos;
+			if (X == -256)
+				X = 256;
+
+			for (int t = tiles, O = Offset + X * PixWidth; X <= 256 && X < PPU.OBJ[S].HPos + GFX.OBJWidths[S]; TileX = (TileX + TileInc) & 0x0f, X += 8, O += 8 * PixWidth)
+			{
+				if (X < -7 || --t < 0 || X == 256)
+					continue;
+
+				for (int x = X; x < X + 8;)
+				{
+					if (x >= next_clip)
+					{
+						for (; clip < GFX.Clip[4].Count && GFX.Clip[4].Left[clip] <= x; clip++) ;
+						if (clip == 0 || x >= GFX.Clip[4].Right[clip - 1])
+						{
+							DrawMode = 0;
+							next_clip = ((clip < GFX.Clip[4].Count) ? GFX.Clip[4].Left[clip] : 1000);
 						}
 						else
 						{
-						    // H flip only
-						    ptrDrawHiResClippedTileNew (Tile + t1 + 1 - (Quot & 1),sGP32, Offset, Count, VirtAlign, Lines);
+							DrawMode = GFX.Clip[4].DrawMode[clip - 1];
+							next_clip = GFX.Clip[4].Right[clip - 1];
+							GFX.ClipColors = !(DrawMode & 1);
+
+							if (BG.EnableMath && (PPU.OBJ[S].Palette & 4) && (DrawMode & 2))
+							{
+								DrawTile = GFX.DrawTileMath;
+								DrawClippedTile = GFX.DrawClippedTileMath;
+							}
+							else
+							{
+								DrawTile = GFX.DrawTileNomath;
+								DrawClippedTile = GFX.DrawClippedTileNomath;
+							}
 						}
-				    }
-				    else
-				    {
-						// V flip only
-						ptrDrawHiResClippedTileNew (Tile + t2 + (Quot & 1),sGP32, Offset, Count, VirtAlign, Lines);
-				    }
-				}
-			}
+					}
 
-			t += Quot & 1;
-			if (Quot == 63)
-			    t = b2;
-			else if (Quot == 127)
-			    t = b1;
-			Quot++;
-			sGP32 += (8>>1);
-	    }
-
-	    // Middle, unclipped tiles
-	    Count = Width - Count;
-	    int Middle = Count >> 3;
-	    Count &= 7;
-	    for (int C = Middle; C > 0; sGP32 += (8>>1), Quot++, C--)
-	    {
-			Tile = READ_2BYTES(t);
-			//GPUPack.GFX.Z1 = GPUPack.GFX.Z2 = depths [(Tile & 0x2000) >> 13];
-			if (((Tile & 0x2000) >> 13)==prio)
-			{
-				if (GPUPack.BG.TileSize == 8)
-				{
-				    if (!(Tile & H_FLIP))
-				    {
-					// Normal, unflipped
-						ptrDrawHiResTileNew (Tile + (Quot & 1),sGP32, VirtAlign, Lines);
-				    }
-				    else
-				    {
-						// H flip
-						ptrDrawHiResTileNew (Tile + 1 - (Quot & 1),sGP32, VirtAlign, Lines);
-				    }
-				}
-				else
-				{
-				    if (!(Tile & (V_FLIP | H_FLIP)))
-				    {
-					// Normal, unflipped
-						ptrDrawHiResTileNew (Tile + t1 + (Quot & 1),sGP32, VirtAlign, Lines);
-				    }
-				    else
-				    if (Tile & H_FLIP)
-				    {
-					if (Tile & V_FLIP)
+					if (x == X && x + 8 < next_clip)
 					{
-					    // H & V flip
-					    ptrDrawHiResTileNew (Tile + t2 + 1 - (Quot & 1),sGP32, VirtAlign, Lines);
+						if (DrawMode)
+							DrawTile(BaseTile | TileX, O, TileLine, 1);
+						x += 8;
 					}
 					else
 					{
-					    // H flip only
-					    ptrDrawHiResTileNew (Tile + t1 + 1 - (Quot & 1), sGP32, VirtAlign, Lines);
+						int	w = (next_clip <= X + 8) ? next_clip - x : X + 8 - x;
+						if (DrawMode)
+							DrawClippedTile(BaseTile | TileX, O, x - X, w, TileLine, 1);
+						x += w;
 					}
-				    }
-				    else
-				    {
-					// V flip only
-						ptrDrawHiResTileNew (Tile + t2 + (Quot & 1),sGP32, VirtAlign, Lines);
-				    }
 				}
 			}
+		}
+	}
+}
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC pop_options
+#endif
 
-			t += Quot & 1;
-			if (Quot == 63)
-			    t = b2;
-			else
-			if (Quot == 127)
-			    t = b1;
-	    }
+static void DrawBackground (int bg, uint8 Zh, uint8 Zl)
+{
+	BG.TileAddress = PPU.BG[bg].NameBase << 1;
 
-	    // Right-hand edge clipped tiles
-	    if (Count)
-	    {
-			Tile = READ_2BYTES(t);
-//			GPUPack.GFX.Z1 = GPUPack.GFX.Z2 = depths [(Tile & 0x2000) >> 13];
-			if (((Tile & 0x2000) >> 13)==prio)
+	uint32	Tile;
+	uint16	*SC0, *SC1, *SC2, *SC3;
+
+	SC0 = (uint16 *) &Memory.VRAM[PPU.BG[bg].SCBase << 1];
+	SC1 = (PPU.BG[bg].SCSize & 1) ? SC0 + 1024 : SC0;
+	if (SC1 >= (uint16 *) (Memory.VRAM + 0x10000))
+		SC1 -= 0x8000;
+	SC2 = (PPU.BG[bg].SCSize & 2) ? SC1 + 1024 : SC0;
+	if (SC2 >= (uint16 *) (Memory.VRAM + 0x10000))
+		SC2 -= 0x8000;
+	SC3 = (PPU.BG[bg].SCSize & 1) ? SC2 + 1024 : SC2;
+	if (SC3 >= (uint16 *) (Memory.VRAM + 0x10000))
+		SC3 -= 0x8000;
+
+	uint32	Lines;
+	int		OffsetMask  = (BG.TileSizeH == 16) ? 0x3ff : 0x1ff;
+	int		OffsetShift = (BG.TileSizeV == 16) ? 4 : 3;
+	int		PixWidth = IPPU.DoubleWidthPixels ? 2 : 1;
+	bool8	HiresInterlace = IPPU.Interlace && IPPU.DoubleWidthPixels;
+
+	void (*DrawTile) (uint32, uint32, uint32, uint32);
+	void (*DrawClippedTile) (uint32, uint32, uint32, uint32, uint32, uint32);
+
+	for (int clip = 0; clip < GFX.Clip[bg].Count; clip++)
+	{
+		GFX.ClipColors = !(GFX.Clip[bg].DrawMode[clip] & 1);
+
+		if (BG.EnableMath && (GFX.Clip[bg].DrawMode[clip] & 2))
+		{
+			DrawTile = GFX.DrawTileMath;
+			DrawClippedTile = GFX.DrawClippedTileMath;
+		}
+		else
+		{
+			DrawTile = GFX.DrawTileNomath;
+			DrawClippedTile = GFX.DrawClippedTileNomath;
+		}
+
+		for (uint32 Y = GFX.StartY; Y <= GFX.EndY; Y += Lines)
+		{
+			uint32	Y2 = HiresInterlace ? Y * 2 + S9xInterlaceField() : Y;
+			uint32	VOffset = LineData[Y].BG[bg].VOffset + (HiresInterlace ? 1 : 0);
+			uint32	HOffset = LineData[Y].BG[bg].HOffset;
+			int		VirtAlign = ((Y2 + VOffset) & 7) >> (HiresInterlace ? 1 : 0);
+
+			for (Lines = 1; Lines < GFX.LinesPerTile - VirtAlign; Lines++)
 			{
-				if (GPUPack.BG.TileSize == 8)
+				if ((VOffset != LineData[Y + Lines].BG[bg].VOffset) || (HOffset != LineData[Y + Lines].BG[bg].HOffset))
+					break;
+			}
+
+			if (Y + Lines > GFX.EndY)
+				Lines = GFX.EndY - Y + 1;
+
+			VirtAlign <<= 3;
+
+			uint32	t1, t2;
+			uint32	TilemapRow = (VOffset + Y2) >> OffsetShift;
+			BG.InterlaceLine = ((VOffset + Y2) & 1) << 3;
+
+			if ((VOffset + Y2) & 8)
+			{
+				t1 = 16;
+				t2 = 0;
+			}
+			else
+			{
+				t1 = 0;
+				t2 = 16;
+			}
+
+			uint16	*b1, *b2;
+
+			if (TilemapRow & 0x20)
+			{
+				b1 = SC2;
+				b2 = SC3;
+			}
+			else
+			{
+				b1 = SC0;
+				b2 = SC1;
+			}
+
+			b1 += (TilemapRow & 0x1f) << 5;
+			b2 += (TilemapRow & 0x1f) << 5;
+
+			uint32	Left   = GFX.Clip[bg].Left[clip];
+			uint32	Right  = GFX.Clip[bg].Right[clip];
+			uint32	Offset = Left * PixWidth + Y * GFX.PPL;
+			uint32	HPos   = (HOffset + Left) & OffsetMask;
+			uint32	HTile  = HPos >> 3;
+			uint16	*t;
+
+			if (BG.TileSizeH == 8)
+			{
+				if (HTile > 31)
+					t = b2 + (HTile & 0x1f);
+				else
+					t = b1 + HTile;
+			}
+			else
+			{
+				if (HTile > 63)
+					t = b2 + ((HTile >> 1) & 0x1f);
+				else
+					t = b1 + (HTile >> 1);
+			}
+
+			uint32	Width = Right - Left;
+
+			if (HPos & 7)
+			{
+				uint32	l = HPos & 7;
+				uint32	w = 8 - l;
+				if (w > Width)
+					w = Width;
+
+				Offset -= l * PixWidth;
+				Tile = READ_WORD(t);
+				GFX.Z1 = GFX.Z2 = (Tile & 0x2000) ? Zh : Zl;
+
+				if (BG.TileSizeV == 16)
+					Tile = TILE_PLUS(Tile, ((Tile & V_FLIP) ? t2 : t1));
+
+				if (BG.TileSizeH == 8)
 				{
-				    if (!(Tile & H_FLIP))
-				    {
-					// Normal, unflipped
-						ptrDrawHiResClippedTileNew (Tile + (Quot & 1),sGP32, 0, Count, VirtAlign, Lines);
-				    }
-				    else
-				    {
-					// H flip
-						ptrDrawHiResClippedTileNew (Tile + 1 - (Quot & 1),sGP32, 0, Count, VirtAlign, Lines);
-				    }
+					DrawClippedTile(Tile, Offset, l, w, VirtAlign, Lines);
+					t++;
+					if (HTile == 31)
+						t = b2;
+					else
+					if (HTile == 63)
+						t = b1;
 				}
 				else
 				{
-				    if (!(Tile & (V_FLIP | H_FLIP)))
-				    {
-					// Normal, unflipped
-						ptrDrawHiResClippedTileNew (Tile + t1 + (Quot & 1),sGP32, 0, Count, VirtAlign, Lines);
-				    }
-				    else
-				    if (Tile & H_FLIP)
-				    {
-						if (Tile & V_FLIP)
+					if (!(Tile & H_FLIP))
+						DrawClippedTile(TILE_PLUS(Tile, (HTile & 1)), Offset, l, w, VirtAlign, Lines);
+					else
+						DrawClippedTile(TILE_PLUS(Tile, 1 - (HTile & 1)), Offset, l, w, VirtAlign, Lines);
+					t += HTile & 1;
+					if (HTile == 63)
+						t = b2;
+					else
+					if (HTile == 127)
+						t = b1;
+				}
+
+				HTile++;
+				Offset += 8 * PixWidth;
+				Width -= w;
+			}
+
+			while (Width >= 8)
+			{
+				Tile = READ_WORD(t);
+				GFX.Z1 = GFX.Z2 = (Tile & 0x2000) ? Zh : Zl;
+
+				if (BG.TileSizeV == 16)
+					Tile = TILE_PLUS(Tile, ((Tile & V_FLIP) ? t2 : t1));
+
+				if (BG.TileSizeH == 8)
+				{
+					DrawTile(Tile, Offset, VirtAlign, Lines);
+					t++;
+					if (HTile == 31)
+						t = b2;
+					else
+					if (HTile == 63)
+						t = b1;
+				}
+				else
+				{
+					if (!(Tile & H_FLIP))
+						DrawTile(TILE_PLUS(Tile, (HTile & 1)), Offset, VirtAlign, Lines);
+					else
+						DrawTile(TILE_PLUS(Tile, 1 - (HTile & 1)), Offset, VirtAlign, Lines);
+					t += HTile & 1;
+					if (HTile == 63)
+						t = b2;
+					else
+					if (HTile == 127)
+						t = b1;
+				}
+
+				HTile++;
+				Offset += 8 * PixWidth;
+				Width -= 8;
+			}
+
+			if (Width)
+			{
+				Tile = READ_WORD(t);
+				GFX.Z1 = GFX.Z2 = (Tile & 0x2000) ? Zh : Zl;
+
+				if (BG.TileSizeV == 16)
+					Tile = TILE_PLUS(Tile, ((Tile & V_FLIP) ? t2 : t1));
+
+				if (BG.TileSizeH == 8)
+					DrawClippedTile(Tile, Offset, 0, Width, VirtAlign, Lines);
+				else
+				{
+					if (!(Tile & H_FLIP))
+						DrawClippedTile(TILE_PLUS(Tile, (HTile & 1)), Offset, 0, Width, VirtAlign, Lines);
+					else
+						DrawClippedTile(TILE_PLUS(Tile, 1 - (HTile & 1)), Offset, 0, Width, VirtAlign, Lines);
+				}
+			}
+		}
+	}
+}
+
+static void DrawBackgroundMosaic (int bg, uint8 Zh, uint8 Zl)
+{
+	BG.TileAddress = PPU.BG[bg].NameBase << 1;
+
+	uint32	Tile;
+	uint16	*SC0, *SC1, *SC2, *SC3;
+
+	SC0 = (uint16 *) &Memory.VRAM[PPU.BG[bg].SCBase << 1];
+	SC1 = (PPU.BG[bg].SCSize & 1) ? SC0 + 1024 : SC0;
+	if (SC1 >= (uint16 *) (Memory.VRAM + 0x10000))
+		SC1 -= 0x8000;
+	SC2 = (PPU.BG[bg].SCSize & 2) ? SC1 + 1024 : SC0;
+	if (SC2 >= (uint16 *) (Memory.VRAM + 0x10000))
+		SC2 -= 0x8000;
+	SC3 = (PPU.BG[bg].SCSize & 1) ? SC2 + 1024 : SC2;
+	if (SC3 >= (uint16 *) (Memory.VRAM + 0x10000))
+		SC3 -= 0x8000;
+
+	int	Lines;
+	int	OffsetMask  = (BG.TileSizeH == 16) ? 0x3ff : 0x1ff;
+	int	OffsetShift = (BG.TileSizeV == 16) ? 4 : 3;
+	int	PixWidth = IPPU.DoubleWidthPixels ? 2 : 1;
+	bool8	HiresInterlace = IPPU.Interlace && IPPU.DoubleWidthPixels;
+
+	void (*DrawPix) (uint32, uint32, uint32, uint32, uint32, uint32);
+
+	int	MosaicStart = ((uint32) GFX.StartY - PPU.MosaicStart) % PPU.Mosaic;
+
+	for (int clip = 0; clip < GFX.Clip[bg].Count; clip++)
+	{
+		GFX.ClipColors = !(GFX.Clip[bg].DrawMode[clip] & 1);
+
+		if (BG.EnableMath && (GFX.Clip[bg].DrawMode[clip] & 2))
+			DrawPix = GFX.DrawMosaicPixelMath;
+		else
+			DrawPix = GFX.DrawMosaicPixelNomath;
+
+		for (uint32 Y = GFX.StartY - MosaicStart; Y <= GFX.EndY; Y += PPU.Mosaic)
+		{
+			uint32	Y2 = HiresInterlace ? Y * 2 : Y;
+			uint32	VOffset = LineData[Y + MosaicStart].BG[bg].VOffset + (HiresInterlace ? 1 : 0);
+			uint32	HOffset = LineData[Y + MosaicStart].BG[bg].HOffset;
+
+			Lines = PPU.Mosaic - MosaicStart;
+			if (Y + MosaicStart + Lines > GFX.EndY)
+				Lines = GFX.EndY - Y - MosaicStart + 1;
+
+			int	VirtAlign = (((Y2 + VOffset) & 7) >> (HiresInterlace ? 1 : 0)) << 3;
+
+			uint32	t1, t2;
+			uint32	TilemapRow = (VOffset + Y2) >> OffsetShift;
+			BG.InterlaceLine = ((VOffset + Y2) & 1) << 3;
+
+			if ((VOffset + Y2) & 8)
+			{
+				t1 = 16;
+				t2 = 0;
+			}
+			else
+			{
+				t1 = 0;
+				t2 = 16;
+			}
+
+			uint16	*b1, *b2;
+
+			if (TilemapRow & 0x20)
+			{
+				b1 = SC2;
+				b2 = SC3;
+			}
+			else
+			{
+				b1 = SC0;
+				b2 = SC1;
+			}
+
+			b1 += (TilemapRow & 0x1f) << 5;
+			b2 += (TilemapRow & 0x1f) << 5;
+
+			uint32	Left   = GFX.Clip[bg].Left[clip];
+			uint32	Right  = GFX.Clip[bg].Right[clip];
+			uint32	Offset = Left * PixWidth + (Y + MosaicStart) * GFX.PPL;
+			uint32	HPos   = (HOffset + Left - (Left % PPU.Mosaic)) & OffsetMask;
+			uint32	HTile  = HPos >> 3;
+			uint16	*t;
+
+			if (BG.TileSizeH == 8)
+			{
+				if (HTile > 31)
+					t = b2 + (HTile & 0x1f);
+				else
+					t = b1 + HTile;
+			}
+			else
+			{
+				if (HTile > 63)
+					t = b2 + ((HTile >> 1) & 0x1f);
+				else
+					t = b1 + (HTile >> 1);
+			}
+
+			uint32	Width = Right - Left;
+
+			HPos &= 7;
+
+			while (Left < Right)
+			{
+				uint32	w = PPU.Mosaic - (Left % PPU.Mosaic);
+				if (w > Width)
+					w = Width;
+
+				Tile = READ_WORD(t);
+				GFX.Z1 = GFX.Z2 = (Tile & 0x2000) ? Zh : Zl;
+
+				if (BG.TileSizeV == 16)
+					Tile = TILE_PLUS(Tile, ((Tile & V_FLIP) ? t2 : t1));
+
+				if (BG.TileSizeH == 8)
+					DrawPix(Tile, Offset, VirtAlign, HPos & 7, w, Lines);
+				else
+				{
+					if (!(Tile & H_FLIP))
+						DrawPix(TILE_PLUS(Tile, (HTile & 1)), Offset, VirtAlign, HPos & 7, w, Lines);
+					else
+						DrawPix(TILE_PLUS(Tile, 1 - (HTile & 1)), Offset, VirtAlign, HPos & 7, w, Lines);
+				}
+
+				HPos += PPU.Mosaic;
+
+				while (HPos >= 8)
+				{
+					HPos -= 8;
+
+					if (BG.TileSizeH == 8)
+					{
+						t++;
+						if (HTile == 31)
+							t = b2;
+						else
+						if (HTile == 63)
+							t = b1;
+					}
+					else
+					{
+						t += HTile & 1;
+						if (HTile == 63)
+							t = b2;
+						else
+						if (HTile == 127)
+							t = b1;
+					}
+
+					HTile++;
+				}
+
+				Offset += w * PixWidth;
+				Width -= w;
+				Left += w;
+			}
+
+			MosaicStart = 0;
+		}
+	}
+}
+
+static void DrawBackgroundOffset (int bg, uint8 Zh, uint8 Zl, int VOffOff)
+{
+	BG.TileAddress = PPU.BG[bg].NameBase << 1;
+
+	uint32	Tile;
+	uint16	*SC0, *SC1, *SC2, *SC3;
+	uint16	*BPS0, *BPS1, *BPS2, *BPS3;
+
+	BPS0 = (uint16 *) &Memory.VRAM[PPU.BG[2].SCBase << 1];
+	BPS1 = (PPU.BG[2].SCSize & 1) ? BPS0 + 1024 : BPS0;
+	if (BPS1 >= (uint16 *) (Memory.VRAM + 0x10000))
+		BPS1 -= 0x8000;
+	BPS2 = (PPU.BG[2].SCSize & 2) ? BPS1 + 1024 : BPS0;
+	if (BPS2 >= (uint16 *) (Memory.VRAM + 0x10000))
+		BPS2 -= 0x8000;
+	BPS3 = (PPU.BG[2].SCSize & 1) ? BPS2 + 1024 : BPS2;
+	if (BPS3 >= (uint16 *) (Memory.VRAM + 0x10000))
+		BPS3 -= 0x8000;
+
+	SC0 = (uint16 *) &Memory.VRAM[PPU.BG[bg].SCBase << 1];
+	SC1 = (PPU.BG[bg].SCSize & 1) ? SC0 + 1024 : SC0;
+	if (SC1 >= (uint16 *) (Memory.VRAM + 0x10000))
+		SC1 -= 0x8000;
+	SC2 = (PPU.BG[bg].SCSize & 2) ? SC1 + 1024 : SC0;
+	if (SC2 >= (uint16 *) (Memory.VRAM + 0x10000))
+		SC2 -= 0x8000;
+	SC3 = (PPU.BG[bg].SCSize & 1) ? SC2 + 1024 : SC2;
+	if (SC3 >= (uint16 *) (Memory.VRAM + 0x10000))
+		SC3 -= 0x8000;
+
+	int	OffsetMask   = (BG.TileSizeH   == 16) ? 0x3ff : 0x1ff;
+	int	OffsetShift  = (BG.TileSizeV   == 16) ? 4 : 3;
+	int	Offset2Mask  = (BG.OffsetSizeH == 16) ? 0x3ff : 0x1ff;
+	int	Offset2Shift = (BG.OffsetSizeV == 16) ? 4 : 3;
+	int	OffsetEnableMask = 0x2000 << bg;
+	int	PixWidth = IPPU.DoubleWidthPixels ? 2 : 1;
+	bool8	HiresInterlace = IPPU.Interlace && IPPU.DoubleWidthPixels;
+
+	void (*DrawClippedTile) (uint32, uint32, uint32, uint32, uint32, uint32);
+
+	for (int clip = 0; clip < GFX.Clip[bg].Count; clip++)
+	{
+		GFX.ClipColors = !(GFX.Clip[bg].DrawMode[clip] & 1);
+
+		if (BG.EnableMath && (GFX.Clip[bg].DrawMode[clip] & 2))
+		{
+			DrawClippedTile = GFX.DrawClippedTileMath;
+		}
+		else
+		{
+			DrawClippedTile = GFX.DrawClippedTileNomath;
+		}
+
+		for (uint32 Y = GFX.StartY; Y <= GFX.EndY; Y++)
+		{
+			uint32	Y2 = HiresInterlace ? Y * 2 + S9xInterlaceField() : Y;
+			uint32	VOff = LineData[Y].BG[2].VOffset - 1;
+			uint32	HOff = LineData[Y].BG[2].HOffset;
+			uint32	HOffsetRow = VOff >> Offset2Shift;
+			uint32	VOffsetRow = (VOff + VOffOff) >> Offset2Shift;
+			uint16	*s, *s1, *s2;
+
+			if (HOffsetRow & 0x20)
+			{
+				s1 = BPS2;
+				s2 = BPS3;
+			}
+			else
+			{
+				s1 = BPS0;
+				s2 = BPS1;
+			}
+
+			s1 += (HOffsetRow & 0x1f) << 5;
+			s2 += (HOffsetRow & 0x1f) << 5;
+			s = ((VOffsetRow & 0x20) ? BPS2 : BPS0) + ((VOffsetRow & 0x1f) << 5);
+			int32	VOffsetOffset = s - s1;
+
+			uint32	Left  = GFX.Clip[bg].Left[clip];
+			uint32	Right = GFX.Clip[bg].Right[clip];
+			uint32	Offset = Left * PixWidth + Y * GFX.PPL;
+			uint32	HScroll = LineData[Y].BG[bg].HOffset;
+			bool8	left_edge = (Left < (8 - (HScroll & 7)));
+			uint32	Width = Right - Left;
+
+			while (Left < Right)
+			{
+				uint32	VOffset, HOffset;
+
+				if (left_edge)
+				{
+					// SNES cannot do OPT for leftmost tile column
+					VOffset = LineData[Y].BG[bg].VOffset;
+					HOffset = HScroll;
+					left_edge = FALSE;
+				}
+				else
+				{
+					int HOffTile = ((HOff + Left - 1) & Offset2Mask) >> 3;
+
+					if (BG.OffsetSizeH == 8)
+					{
+						if (HOffTile > 31)
+							s = s2 + (HOffTile & 0x1f);
+						else
+							s = s1 + HOffTile;
+					}
+					else
+					{
+						if (HOffTile > 63)
+							s = s2 + ((HOffTile >> 1) & 0x1f);
+						else
+							s = s1 + (HOffTile >> 1);
+					}
+
+					uint16	HCellOffset = READ_WORD(s);
+					uint16	VCellOffset;
+
+					if (VOffOff)
+						VCellOffset = READ_WORD(s + VOffsetOffset);
+					else
+					{
+						if (HCellOffset & 0x8000)
 						{
-						    // H & V flip
-						    ptrDrawHiResClippedTileNew (Tile + t2 + 1 - (Quot & 1),sGP32, 0, Count, VirtAlign, Lines);
+							VCellOffset = HCellOffset;
+							HCellOffset = 0;
 						}
 						else
-						{
-						    // H flip only
-						    ptrDrawHiResClippedTileNew (Tile + t1 + 1 - (Quot & 1),sGP32, 0, Count, VirtAlign, Lines);
-						}
-				    }
-				    else
-				    {
-					// V flip only
-							ptrDrawHiResClippedTileNew (Tile + t2 + (Quot & 1),sGP32, 0, Count, VirtAlign, Lines);
-				    }
+							VCellOffset = 0;
+					}
+
+					if (VCellOffset & OffsetEnableMask)
+						VOffset = VCellOffset + 1;
+					else
+						VOffset = LineData[Y].BG[bg].VOffset;
+
+					if (HCellOffset & OffsetEnableMask)
+						HOffset = (HCellOffset & ~7) | (HScroll & 7);
+					else
+						HOffset = HScroll;
 				}
+
+				if (HiresInterlace)
+					VOffset++;
+
+				uint32	t1, t2;
+				int		VirtAlign = (((Y2 + VOffset) & 7) >> (HiresInterlace ? 1 : 0)) << 3;
+				int		TilemapRow = (VOffset + Y2) >> OffsetShift;
+				BG.InterlaceLine = ((VOffset + Y2) & 1) << 3;
+
+				if ((VOffset + Y2) & 8)
+				{
+					t1 = 16;
+					t2 = 0;
+				}
+				else
+				{
+					t1 = 0;
+					t2 = 16;
+				}
+
+				uint16	*b1, *b2;
+
+				if (TilemapRow & 0x20)
+				{
+					b1 = SC2;
+					b2 = SC3;
+				}
+				else
+				{
+					b1 = SC0;
+					b2 = SC1;
+				}
+
+				b1 += (TilemapRow & 0x1f) << 5;
+				b2 += (TilemapRow & 0x1f) << 5;
+
+				uint32	HPos = (HOffset + Left) & OffsetMask;
+				uint32	HTile = HPos >> 3;
+				uint16	*t;
+
+				if (BG.TileSizeH == 8)
+				{
+					if (HTile > 31)
+						t = b2 + (HTile & 0x1f);
+					else
+						t = b1 + HTile;
+				}
+				else
+				{
+					if (HTile > 63)
+						t = b2 + ((HTile >> 1) & 0x1f);
+					else
+						t = b1 + (HTile >> 1);
+				}
+
+				uint32	l = HPos & 7;
+				uint32	w = 8 - l;
+				if (w > Width)
+					w = Width;
+
+				Offset -= l * PixWidth;
+				Tile = READ_WORD(t);
+				GFX.Z1 = GFX.Z2 = (Tile & 0x2000) ? Zh : Zl;
+
+				if (BG.TileSizeV == 16)
+					Tile = TILE_PLUS(Tile, ((Tile & V_FLIP) ? t2 : t1));
+
+				if (BG.TileSizeH == 8)
+				{
+					DrawClippedTile(Tile, Offset, l, w, VirtAlign, 1);
+				}
+				else
+				{
+					if (!(Tile & H_FLIP))
+						DrawClippedTile(TILE_PLUS(Tile, (HTile & 1)), Offset, l, w, VirtAlign, 1);
+					else
+						DrawClippedTile(TILE_PLUS(Tile, 1 - (HTile & 1)), Offset, l, w, VirtAlign, 1);
+				}
+
+				Left += w;
+				Offset += 8 * PixWidth;
+				Width -= w;
 			}
-	    }
+		}
 	}
-    }
-    /*GPUPack.GFX.Pitch = IPPU.LatchedInterlace ? GPUPack.GFX.RealPitch * 2 : GPUPack.GFX.RealPitch;
-    GPUPack.GFX.PPL = IPPU.LatchedInterlace ? GPUPack.GFX.PPLx2 : (GPUPack.GFX.PPLx2 >> 1);*/
 }
 
-
-void DrawBackgroundNew (uint32 BGMode, uint32 bg, uint32 prio)
+static void DrawBackgroundOffsetMosaic (int bg, uint8 Zh, uint8 Zl, int VOffOff)
 {
-    GPUPack.BG.TileSize = BGSizes [PPUPack.PPU.BG[bg].BGSize];
-    GPUPack.BG.BitShift = BitShifts[BGMode][bg];
-    GPUPack.BG.TileShift = TileShifts[BGMode][bg];
-    GPUPack.BG.TileAddress = PPUPack.PPU.BG[bg].NameBase << 1;
-    GPUPack.BG.NameSelect = 0;
+	BG.TileAddress = PPU.BG[bg].NameBase << 1;
 
-//    if (os9x_softrendering)
-    {
-	    GPUPack.BG.Buffer = IPPU.TileCache [Depths [BGMode][bg]];
-	    GPUPack.BG.BufferRam = IPPU.TileCache8 [Depths [BGMode][bg]];
-    }
-/*    else
-    {
-		BG.Buffer = os9x_tileCachesPtr[Depths [BGMode][bg]];//IPPU.TileCache [Depths [BGMode][bg]];
-		BG.BufferRam = IPPU.TileCache [Depths [BGMode][bg]];
-		os9x_curTileCache = os9x_tileCaches[Depths [BGMode][bg]];
-	}*/
+	uint32	Tile;
+	uint16	*SC0, *SC1, *SC2, *SC3;
+	uint16	*BPS0, *BPS1, *BPS2, *BPS3;
 
+	BPS0 = (uint16 *) &Memory.VRAM[PPU.BG[2].SCBase << 1];
+	BPS1 = (PPU.BG[2].SCSize & 1) ? BPS0 + 1024 : BPS0;
+	if (BPS1 >= (uint16 *) (Memory.VRAM + 0x10000))
+		BPS1 -= 0x8000;
+	BPS2 = (PPU.BG[2].SCSize & 2) ? BPS1 + 1024 : BPS0;
+	if (BPS2 >= (uint16 *) (Memory.VRAM + 0x10000))
+		BPS2 -= 0x8000;
+	BPS3 = (PPU.BG[2].SCSize & 1) ? BPS2 + 1024 : BPS2;
+	if (BPS3 >= (uint16 *) (Memory.VRAM + 0x10000))
+		BPS3 -= 0x8000;
 
-    GPUPack.BG.Buffered = IPPU.TileCached [Depths [BGMode][bg]];
-    GPUPack.BG.PaletteShift = PaletteShifts[BGMode][bg];
-    GPUPack.BG.PaletteMask = PaletteMasks[BGMode][bg];
-    GPUPack.BG.DirectColourMode = (BGMode == 3 || BGMode == 4) && bg == 0 &&
-		          (GPUPack.GFX.r2130 & 1);
+	SC0 = (uint16 *) &Memory.VRAM[PPU.BG[bg].SCBase << 1];
+	SC1 = (PPU.BG[bg].SCSize & 1) ? SC0 + 1024 : SC0;
+	if (SC1 >= (uint16 *) (Memory.VRAM + 0x10000))
+		SC1 -= 0x8000;
+	SC2 = (PPU.BG[bg].SCSize & 2) ? SC1 + 1024 : SC0;
+	if (SC2 >= (uint16 *) (Memory.VRAM + 0x10000))
+		SC2 -= 0x8000;
+	SC3 = (PPU.BG[bg].SCSize & 1) ? SC2 + 1024 : SC2;
+	if (SC3 >= (uint16 *) (Memory.VRAM + 0x10000))
+		SC3 -= 0x8000;
 
-    if (PPUPack.PPU.BGMosaic [bg] && PPUPack.PPU.Mosaic > 1)
-    {
-		//DrawBackgroundMosaic (BGMode, bg, Z1, Z2);
-		//return;
-    }
-    switch (BGMode)
-    {
-	    case 2:
-			if (Settings.WrestlemaniaArcade)
-		    break;
-	    case 4: // Used by Puzzle Bobble
-    	    DrawBackgroundOffsetNew (BGMode, bg, prio);
-			return;
-	    case 5:
-    	case 6: // XXX: is also offset per tile.
-	    	DrawBackgroundMode5New (BGMode, bg, prio);
-			return;
-	}
+	int	Lines;
+	int	OffsetMask   = (BG.TileSizeH   == 16) ? 0x3ff : 0x1ff;
+	int	OffsetShift  = (BG.TileSizeV   == 16) ? 4 : 3;
+	int	Offset2Shift = (BG.OffsetSizeV == 16) ? 4 : 3;
+	int	OffsetEnableMask = 0x2000 << bg;
+	int	PixWidth = IPPU.DoubleWidthPixels ? 2 : 1;
+	bool8	HiresInterlace = IPPU.Interlace && IPPU.DoubleWidthPixels;
 
+	void (*DrawPix) (uint32, uint32, uint32, uint32, uint32, uint32);
 
+	int	MosaicStart = ((uint32) GFX.StartY - PPU.MosaicStart) % PPU.Mosaic;
 
-
-
-    CHECK_SOUND();
-
-    uint32 Tile;
-    uint16 *SC0;
-    uint16 *SC1;
-    uint16 *SC2;
-    uint16 *SC3;
-    uint32 Width;
-
-    if (BGMode == 0)
-	GPUPack.BG.StartPalette = bg << 5;
-    else
-	GPUPack.BG.StartPalette = 0;
-
-    SC0 = (uint16 *) &VRAM[PPUPack.PPU.BG[bg].SCBase << 1];
-
-    if (PPUPack.PPU.BG[bg].SCSize & 1)
-	SC1 = SC0 + 1024;
-    else
-	SC1 = SC0;
-
-    if (PPUPack.PPU.BG[bg].SCSize & 2)
-	SC2 = SC1 + 1024;
-    else
-	SC2 = SC0;
-
-    if (PPUPack.PPU.BG[bg].SCSize & 1)
-	SC3 = SC2 + 1024;
-    else
-	SC3 = SC2;
-
-    int Lines;
-    int OffsetMask;
-    int OffsetShift;
-
-    if (GPUPack.BG.TileSize == 16)
-    {
-	OffsetMask = 0x3ff;
-	OffsetShift = 4;
-    }
-    else
-    {
-	OffsetMask = 0x1ff;
-	OffsetShift = 3;
-    }
-
-    for (uint32 Y = GPUPack.GFX.StartY; Y <= GPUPack.GFX.EndY; Y += Lines)
-    {
-	uint32 VOffset = LineData [Y].BG[bg].VOffset;
-	uint32 HOffset = LineData [Y].BG[bg].HOffset;
-	int VirtAlign = (Y + VOffset) & 7;
-
-	for (Lines = 1; Lines < 8 - VirtAlign; Lines++)
-	    if ((VOffset != LineData [Y + Lines].BG[bg].VOffset) ||
-		(HOffset != LineData [Y + Lines].BG[bg].HOffset))
-		break;
-
-	if (Y + Lines > GPUPack.GFX.EndY)
-	    Lines = GPUPack.GFX.EndY + 1 - Y;
-
-//	VirtAlign <<= 4; //*16
-
-	uint32 ScreenLine = (VOffset + Y) >> OffsetShift;
-	uint32 t1;
-	uint32 t2;
-	if (((VOffset + Y) & 15) > 7)
+	for (int clip = 0; clip < GFX.Clip[bg].Count; clip++)
 	{
-	    t1 = 16;
-	    t2 = 0;
-	}
-	else
-	{
-	    t1 = 0;
-	    t2 = 16;
-	}
-	uint16 *b1;
-	uint16 *b2;
+		GFX.ClipColors = !(GFX.Clip[bg].DrawMode[clip] & 1);
 
-	if (ScreenLine & 0x20)
-	    b1 = SC2, b2 = SC3;
-	else
-	    b1 = SC0, b2 = SC1;
-
-	b1 += (ScreenLine & 0x1f) << 5;
-	b2 += (ScreenLine & 0x1f) << 5;
-
-	int clipcount = GPUPack.GFX.pCurrentClip->Count [bg];
-	if (!clipcount)
-	    clipcount = 1;
-	for (int clip = 0; clip < clipcount; clip++)
-	{
-	    uint32 Left;
-	    uint32 Right;
-
-	    if (!GPUPack.GFX.pCurrentClip->Count [bg])
-	    {
-		Left = 0;
-		Right = 256;
-	    }
-	    else
-	    {
-		Left = GPUPack.GFX.pCurrentClip->Left [clip][bg];
-		Right = GPUPack.GFX.pCurrentClip->Right [clip][bg];
-
-		if (Right <= Left)
-		    continue;
-	    }
-
-	    uint32 sGP32 = Left  + Y*256;
-	    uint32 HPos = (HOffset + Left) & OffsetMask;
-
-	    uint32 Quot = HPos >> 3;
-	    uint32 Count = 0;
-
-	    uint16 *t;
-	    if (GPUPack.BG.TileSize == 8)
-	    {
-		if (Quot > 31)
-		    t = b2 + (Quot & 0x1f);
+		if (BG.EnableMath && (GFX.Clip[bg].DrawMode[clip] & 2))
+			DrawPix = GFX.DrawMosaicPixelMath;
 		else
-		    t = b1 + Quot;
-	    }
-	    else
-	    {
-		if (Quot > 63)
-		    t = b2 + ((Quot >> 1) & 0x1f);
-		else
-		    t = b1 + (Quot >> 1);
-	    }
+			DrawPix = GFX.DrawMosaicPixelNomath;
 
-	    Width = Right - Left;
-	    // Left hand edge clipped tile
-	    if (HPos & 7)
-	    {
-		uint32 Offset = (HPos & 7);
-		Count = 8 - Offset;
-		if (Count > Width)
-		    Count = Width;
-
-		sGP32 -= Offset ;
-		Tile = READ_2BYTES(t);
-
-		if (((Tile & 0x2000) >> 13)==prio)
+		for (uint32 Y = GFX.StartY - MosaicStart; Y <= GFX.EndY; Y += PPU.Mosaic)
 		{
-			if (GPUPack.BG.TileSize == 8)
+			uint32	Y2 = HiresInterlace ? Y * 2 : Y;
+			uint32	VOff = LineData[Y + MosaicStart].BG[2].VOffset - 1;
+			uint32	HOff = LineData[Y + MosaicStart].BG[2].HOffset;
+
+			Lines = PPU.Mosaic - MosaicStart;
+			if (Y + MosaicStart + Lines > GFX.EndY)
+				Lines = GFX.EndY - Y - MosaicStart + 1;
+
+			uint32	HOffsetRow = VOff >> Offset2Shift;
+			uint32	VOffsetRow = (VOff + VOffOff) >> Offset2Shift;
+			uint16	*s, *s1, *s2;
+
+			if (HOffsetRow & 0x20)
 			{
-				    ptrDrawClippedTileNew(Tile, sGP32, Offset, Count, VirtAlign,Lines);
+				s1 = BPS2;
+				s2 = BPS3;
 			}
 			else
 			{
-		 	   if (!(Tile & (V_FLIP | H_FLIP)))
-			    {
-				// Normal, unflipped
-					ptrDrawClippedTileNew(Tile + t1 + (Quot & 1),sGP32, Offset, Count, VirtAlign, Lines);
-			    }
-			    else
-			    if (Tile & H_FLIP)
-			    {
-					if (Tile & V_FLIP)
+				s1 = BPS0;
+				s2 = BPS1;
+			}
+
+			s1 += (HOffsetRow & 0x1f) << 5;
+			s2 += (HOffsetRow & 0x1f) << 5;
+			s = ((VOffsetRow & 0x20) ? BPS2 : BPS0) + ((VOffsetRow & 0x1f) << 5);
+			int32	VOffsetOffset = s - s1;
+
+			uint32	Left =  GFX.Clip[bg].Left[clip];
+			uint32	Right = GFX.Clip[bg].Right[clip];
+			uint32	Offset = Left * PixWidth + (Y + MosaicStart) * GFX.PPL;
+			uint32	HScroll = LineData[Y + MosaicStart].BG[bg].HOffset;
+			uint32	Width = Right - Left;
+
+			while (Left < Right)
+			{
+				uint32	VOffset, HOffset;
+
+				if (Left < (8 - (HScroll & 7)))
+				{
+					// SNES cannot do OPT for leftmost tile column
+					VOffset = LineData[Y + MosaicStart].BG[bg].VOffset;
+					HOffset = HScroll;
+				}
+				else
+				{
+					int HOffTile = (((Left + (HScroll & 7)) - 8) + (HOff & ~7)) >> 3;
+
+					if (BG.OffsetSizeH == 8)
 					{
-				    // H & V flip
-				    ptrDrawClippedTileNew (Tile + t2 + 1 - (Quot & 1),sGP32, Offset, Count, VirtAlign, Lines);
+						if (HOffTile > 31)
+							s = s2 + (HOffTile & 0x1f);
+						else
+							s = s1 + HOffTile;
 					}
 					else
 					{
-				    // H flip only
-				    ptrDrawClippedTileNew (Tile + t1 + 1 - (Quot & 1),sGP32, Offset, Count, VirtAlign, Lines);
+						if (HOffTile > 63)
+							s = s2 + ((HOffTile >> 1) & 0x1f);
+						else
+							s = s1 + (HOffTile >> 1);
 					}
-			    }
-			    else
-			    {
-					// V flip only
-					ptrDrawClippedTileNew (Tile + t2 + (Quot & 1), sGP32,Offset, Count, VirtAlign, Lines);
+
+					uint16	HCellOffset = READ_WORD(s);
+					uint16	VCellOffset;
+
+					if (VOffOff)
+						VCellOffset = READ_WORD(s + VOffsetOffset);
+					else
+					{
+						if (HCellOffset & 0x8000)
+						{
+							VCellOffset = HCellOffset;
+							HCellOffset = 0;
+						}
+						else
+							VCellOffset = 0;
+					}
+
+					if (VCellOffset & OffsetEnableMask)
+						VOffset = VCellOffset + 1;
+					else
+						VOffset = LineData[Y + MosaicStart].BG[bg].VOffset;
+
+					if (HCellOffset & OffsetEnableMask)
+						HOffset = (HCellOffset & ~7) | (HScroll & 7);
+					else
+						HOffset = HScroll;
 				}
-			}
 
-		}
+				if (HiresInterlace)
+					VOffset++;
 
-		if (GPUPack.BG.TileSize == 8)
-		{
-		    t++;
-		    if (Quot == 31)
-			t = b2;
-		    else if (Quot == 63)
-			t = b1;
-		}
-		else
-		{
-		    t += Quot & 1;
-		    if (Quot == 63)
-			t = b2;
-		    else if (Quot == 127)
-			t = b1;
-		}
-		Quot++;
-		sGP32 += 8 ;
-	    }
+				uint32	t1, t2;
+				int		VirtAlign = (((Y2 + VOffset) & 7) >> (HiresInterlace ? 1 : 0)) << 3;
+				int		TilemapRow = (VOffset + Y2) >> OffsetShift;
+				BG.InterlaceLine = ((VOffset + Y2) & 1) << 3;
 
-	    // Middle, unclipped tiles
-	    Count = Width - Count;
-	    int Middle = Count >> 3;
-	    Count &= 7;
-	    for (int C = Middle; C > 0;sGP32 += 8 ,  Quot++, C--)
-	    {
-		Tile = READ_2BYTES(t);
-//		GPUPack.GFX.Z1 = GPUPack.GFX.Z2 = depths [(Tile & 0x2000) >> 13];
-
-		if (((Tile & 0x2000) >> 13)==prio)
-		{
-		if (GPUPack.BG.TileSize != 8)
-		{
-		    if (Tile & H_FLIP)
-		    {
-			// Horizontal flip, but what about vertical flip ?
-			if (Tile & V_FLIP)
-			{
-			    // Both horzontal & vertical flip
-			    ptrDrawTileNew (Tile + t2 + 1 - (Quot & 1), sGP32,VirtAlign, Lines);
-			}
-			else
-			{
-			    // Horizontal flip only
-			    ptrDrawTileNew (Tile + t1 + 1 - (Quot & 1), sGP32,VirtAlign, Lines);
-			}
-		    }
-		    else
-		    {
-			// No horizontal flip, but is there a vertical flip ?
-			if (Tile & V_FLIP)
-			{
-			    // Vertical flip only
-			    ptrDrawTileNew (Tile + t2 + (Quot & 1), sGP32,VirtAlign, Lines);
-			}
-			else
-			{
-			    // Normal unflipped
-			    ptrDrawTileNew (Tile + t1 + (Quot & 1), sGP32,VirtAlign, Lines);
-			}
-		    }
-		}
-		else
-		{
-		    ptrDrawTileNew (Tile, sGP32, VirtAlign, Lines);
-		}
-		}
-
-
-		if (GPUPack.BG.TileSize == 8)
-		{
-		    t++;
-		    if (Quot == 31)
-			t = b2;
-		    else
-		    if (Quot == 63)
-			t = b1;
-		}
-		else
-		{
-		    t += Quot & 1;
-		    if (Quot == 63)
-			t = b2;
-		    else
-		    if (Quot == 127)
-			t = b1;
-		}
-	    }
-	    // Right-hand edge clipped tiles
-	    if (Count)
-	    {
-		Tile = READ_2BYTES(t);
-//		GPUPack.GFX.Z1 = GPUPack.GFX.Z2 = depths [(Tile & 0x2000) >> 13];
-		if (((Tile & 0x2000) >> 13)==prio)
-		{
-		if (GPUPack.BG.TileSize == 8)
-		    ptrDrawClippedTileNew (Tile, sGP32, 0, Count, VirtAlign,
-					   Lines);
-		else
-		{
-		    if (!(Tile & (V_FLIP | H_FLIP)))
-		    {
-			// Normal, unflipped
-				ptrDrawClippedTileNew (Tile + t1 + (Quot & 1), sGP32, 0,
-					       Count, VirtAlign, Lines);
-		    }
-		    else
-		    if (Tile & H_FLIP)
-		    {
-			if (Tile & V_FLIP)
-			{
-			    // H & V flip
-			    ptrDrawClippedTileNew (Tile + t2 + 1 - (Quot & 1),
-						   sGP32, 0, Count, VirtAlign,
-						   Lines);
-			}
-			else
-			{
-			    // H flip only
-			    ptrDrawClippedTileNew (Tile + t1 + 1 - (Quot & 1),
-						   sGP32, 0, Count, VirtAlign,
-						   Lines);
-			}
-		    }
-		    else
-		    {
-			// V flip only
-				ptrDrawClippedTileNew (Tile + t2 + (Quot & 1),
-					       sGP32, 0, Count, VirtAlign,
-					       Lines);
-		    }
-		}
-	    }
-	    }
-
-	}
-    }
-}
-
-
-
-#define _BUILD_SETUP(F) \
-GPUPack.GFX.BuildPixel = BuildPixel##F; \
-GPUPack.GFX.BuildPixel2 = BuildPixel2##F; \
-GPUPack.GFX.DecomposePixel = DecomposePixel##F; \
-RED_LOW_BIT_MASK = RED_LOW_BIT_MASK_##F; \
-GREEN_LOW_BIT_MASK = GREEN_LOW_BIT_MASK_##F; \
-BLUE_LOW_BIT_MASK = BLUE_LOW_BIT_MASK_##F; \
-RED_HI_BIT_MASK = RED_HI_BIT_MASK_##F; \
-GREEN_HI_BIT_MASK = GREEN_HI_BIT_MASK_##F; \
-BLUE_HI_BIT_MASK = BLUE_HI_BIT_MASK_##F; \
-MAX_RED = MAX_RED_##F; \
-MAX_GREEN = MAX_GREEN_##F; \
-MAX_BLUE = MAX_BLUE_##F; \
-GREEN_HI_BIT = ((MAX_GREEN_##F + 1) >> 1); \
-SPARE_RGB_BIT_MASK = SPARE_RGB_BIT_MASK_##F; \
-RGB_LOW_BITS_MASK = (RED_LOW_BIT_MASK_##F | \
- 		     GREEN_LOW_BIT_MASK_##F | \
-		     BLUE_LOW_BIT_MASK_##F); \
-RGB_HI_BITS_MASK = (RED_HI_BIT_MASK_##F | \
-		    GREEN_HI_BIT_MASK_##F | \
-		    BLUE_HI_BIT_MASK_##F); \
-RGB_HI_BITS_MASKx2 = ((RED_HI_BIT_MASK_##F | \
-		       GREEN_HI_BIT_MASK_##F | \
-		       BLUE_HI_BIT_MASK_##F) << 1); \
-RGB_REMOVE_LOW_BITS_MASK = ~RGB_LOW_BITS_MASK; \
-FIRST_COLOR_MASK = FIRST_COLOR_MASK_##F; \
-SECOND_COLOR_MASK = SECOND_COLOR_MASK_##F; \
-THIRD_COLOR_MASK = THIRD_COLOR_MASK_##F; \
-ALPHA_BITS_MASK = ALPHA_BITS_MASK_##F; \
-FIRST_THIRD_COLOR_MASK = FIRST_COLOR_MASK | THIRD_COLOR_MASK; \
-TWO_LOW_BITS_MASK = RGB_LOW_BITS_MASK | (RGB_LOW_BITS_MASK << 1); \
-HIGH_BITS_SHIFTED_TWO_MASK = (( (FIRST_COLOR_MASK | SECOND_COLOR_MASK | THIRD_COLOR_MASK) & \
-                                ~TWO_LOW_BITS_MASK ) >> 2);
-
-
-
-/*#include "font.h"
-
-void DisplayChar (uint8 *Screen, uint8 c)
-{
-    int line = (((c & 0x7f) - 32) >> 4) * font_height;
-    int offset = (((c & 0x7f) - 32) & 15) * font_width;
-    if (Settings.SixteenBit)
-    {
-	int h, w;
-	uint16 *s = (uint16 *) Screen;
-	for (h = 0; h < font_height; h++, line++,
-	     s += GPUPack.GFX.PPL - font_width)
-	{
-	    for (w = 0; w < font_width; w++, s++)
-	    {
-		uint8 p = font [line][offset + w];
-
-		if (p == '#')
-		    *s = 0xffff;
-		else
-		if (p == '.')
-		    *s = BLACK;
-	    }
-	}
-    }
-    else
-    {
-	int h, w;
-	uint8 *s = Screen;
-	for (h = 0; h < font_height; h++, line++,
-	     s += GPUPack.GFX.PPL - font_width)
-	{
-	    for (w = 0; w < font_width; w++, s++)
-	    {
-		uint8 p = font [line][offset + w];
-
-		if (p == '#')
-		    *s = 255;
-		else
-		if (p == '.')
-		    *s = BLACK;
-	    }
-	}
-    }
-}
-
-static void S9xDisplayFrameRate ()
-{
-    uint8 *Screen = GPUPack.GFX.Screen + 2 +
-		    (IPPU.RenderedScreenHeight - font_height - 1) * GPUPack.GFX.Pitch2;
-    char string [10];
-    int len = 5;
-
-    sprintf (string, "%02d/%02d", IPPU.DisplayedRenderedFrameCount,
-	     (int) Memory.ROMFramesPerSecond);
-
-    int i;
-    for (i = 0; i < len; i++)
-    {
-	DisplayChar (Screen, string [i]);
-	Screen += Settings.SixteenBit ? (font_width - 1) * sizeof (uint16) : 
-		  (font_width - 1);
-    }
-}
-
-static void S9xDisplayString (const char *string)
-{
-    uint8 *Screen = GPUPack.GFX.Screen + 2 +
-		    (IPPU.RenderedScreenHeight - font_height * 5) * GPUPack.GFX.Pitch2;
-    int len = strlen (string);
-    int max_chars = IPPU.RenderedScreenWidth / (font_width - 1);
-    int char_count = 0;
-    int i;
-
-    for (i = 0; i < len; i++, char_count++)
-    {
-	if (char_count >= max_chars || string [i] < 32)
-	{
-	    Screen -= Settings.SixteenBit ? 
-			(font_width - 1) * sizeof (uint16) * max_chars :
-			(font_width - 1) * max_chars;
-	    Screen += font_height * GPUPack.GFX.Pitch;
-	    if (Screen >= GPUPack.GFX.Screen + GPUPack.GFX.Pitch * IPPU.RenderedScreenHeight)
-		break;
-	    char_count -= max_chars;
-	}
-	if (string [i] < 32)
-	    continue;
-	DisplayChar (Screen, string [i]);
-	Screen += Settings.SixteenBit ? (font_width - 1) * sizeof (uint16) : 
-		  (font_width - 1);
-    }
-}
-*/
-
-#ifdef GFX_MULTI_FORMAT
-
-#define _BUILD_PIXEL(F) \
-uint32 BuildPixel##F(uint32 R, uint32 G, uint32 B) \
-{ \
-    return (BUILD_PIXEL_##F(R,G,B)); \
-}\
-uint32 BuildPixel2##F(uint32 R, uint32 G, uint32 B) \
-{ \
-    return (BUILD_PIXEL2_##F(R,G,B)); \
-} \
-void DecomposePixel##F(uint32 pixel, uint32 &R, uint32 &G, uint32 &B) \
-{ \
-    DECOMPOSE_PIXEL_##F(pixel,R,G,B); \
-}
-
-_BUILD_PIXEL(RGB565)
-_BUILD_PIXEL(RGB555)
-_BUILD_PIXEL(BGR565)
-_BUILD_PIXEL(BGR555)
-_BUILD_PIXEL(GBR565)
-_BUILD_PIXEL(GBR555)
-_BUILD_PIXEL(RGB5551)
-_BUILD_PIXEL(BGR444)
-
-bool8 S9xSetRenderPixelFormat (int format)
-{
-    extern uint32 current_graphic_format;
-
-    current_graphic_format = format;
-
-    switch (format)
-    {
-    case RGB565:
-	_BUILD_SETUP(RGB565)
-	return (TRUE);
-    case RGB555:
-	_BUILD_SETUP(RGB555)
-	return (TRUE);
-    case BGR565:
-	_BUILD_SETUP(BGR565)
-	return (TRUE);
-    case BGR555:
-	_BUILD_SETUP(BGR555)
-	return (TRUE);
-    case GBR565:
-	_BUILD_SETUP(GBR565)
-	return (TRUE);
-    case GBR555:
-	_BUILD_SETUP(GBR555)
-	return (TRUE);
-    case RGB5551:
-        _BUILD_SETUP(RGB5551)
-        return (TRUE);
-    default:
-	break;
-    }
-    return (FALSE);
-}
-#endif
-
-
-/******************************************************************
-
-YOOO
-
-*******************************************************************/
-
-
-void orgS9xUpdateScreen(void);
-void pspS9xUpdateScreen(void);
-void pspS9xUpdateScreenFix(void);
-extern int32 os9x_specialskipframe;
-extern int swap_buf;
-
-void S9xUpdateScreen (){
-	os9x_renderingpass++;
-   
-#ifdef PROFILING
-	PROF_START(8);
-#endif
-#ifdef PROFILING
-	PROF_START(9);
-#endif
-
-	GPUPack.GFX.S = GPUPack.GFX.Screen;
-  GPUPack.GFX.r2131 = ROM_GLOBAL [0x2131];
-  GPUPack.GFX.r212c = ROM_GLOBAL [0x212c];
-  GPUPack.GFX.r212d = ROM_GLOBAL [0x212d];
-  GPUPack.GFX.r2130 = ROM_GLOBAL [0x2130];
-  GPUPack.GFX.Pseudo = (ROM_GLOBAL [0x2133] & 8) != 0 &&
-		 (GPUPack.GFX.r212c & 15) != (GPUPack.GFX.r212d & 15) &&
-		 (GPUPack.GFX.r2131 & 0x3f) == 0;
-
-  if (IPPU.OBJChanged) S9xSetupOBJ ();
-
-  if(os9x_softrendering<2)
-  {
-	  if (PPUPack.PPU.RecomputeClipWindows)
-	  {
-			ComputeClipWindows ();
-			PPUPack.PPU.RecomputeClipWindows = FALSE;		
-	  }	
-  }
-  else
-  {
-	  if (PPUPack.PPU.RecomputeClipWindows && IPPU.ClipFixMaxCount==0 && IPPU.MainColorCount==0 && IPPU.FixColorCount==0)
-	  {
-			ComputeClipWindows ();
-			PPUPack.PPU.RecomputeClipWindows = FALSE;		
-	  }	
-	  else //if(IPPU.ClipFixMaxCount!=0)
-		  ComputeClipWindowsFix ();
-
-  }
-  
-  
-
-  GPUPack.GFX.StartY = IPPU.PreviousLine;
-  if ((GPUPack.GFX.EndY = IPPU.CurrentLine - 1) >= PPUPack.PPU.ScreenHeight)
-	GPUPack.GFX.EndY = PPUPack.PPU.ScreenHeight - 1;
-		
-  uint32 starty = GPUPack.GFX.StartY;
-  uint32 endy = GPUPack.GFX.EndY;      
-
-#ifdef PROFILING
-	PROF_END(9);
-#endif
-    
-    
-  if (starty>endy) return;  	  
-  switch(os9x_softrendering)
-  {
-  case 1:
-	  	// software rendering. so cache on!
-		GPUPack.GFX.Screen = (uint8*)CACHE_ON(GPUPack.GFX.Screen);
-		GPUPack.GFX.S = GPUPack.GFX.Screen;
-		GPUPack.GFX.Delta = (GPUPack.GFX.SubScreen - GPUPack.GFX.Screen) >> 1;
-		orgS9xUpdateScreen();
-		// put back cache off and writeback Dcache
-		GPUPack.GFX.Screen = (uint8*)CACHE_OFF(GPUPack.GFX.Screen);
-		sceKernelDcacheWritebackInvalidateAll();
-		return;
-  case 2:
-		if(IPPU.ClipFixMaxCount==0 && IPPU.MainColorCount==0 && IPPU.FixColorCount==0 )
-			pspS9xUpdateScreen();
-		else
-		{
-			pspS9xUpdateScreenFix();
-		}
-		ResetClipWindowsFix();
-		return;
-  case 3:
-	  	if ((IPPU.ClipFixMaxCount>1 || IPPU.MainColorCount>0 || IPPU.FixColorCount>0 || (endy-starty+1>=PSP_GU_RENDER_MIN_UPDATED_LINES))&&
-			!((os9x_hack&OLD_PSP_ACCEL)&&(PPUPack.PPU.BGMode==2)&&(!Settings.WrestlemaniaArcade)) &&  // BGOffset Mode
-			!((os9x_hack&OLD_PSP_ACCEL)&&(PPUPack.PPU.BGMode==4))																	  // BGOffset Mode
-			&&(PPUPack.PPU.BGMode!=7)
-			)
-		{							//mode 7
-			if(IPPU.ClipFixMaxCount==0 && IPPU.MainColorCount==0 && IPPU.FixColorCount==0 )
-				pspS9xUpdateScreen();
-			else
-			{
-				pspS9xUpdateScreenFix();
-			}
-		}	else {	
-			// software rendering. so cache on!
-			GPUPack.GFX.Screen = (uint8*)CACHE_ON(GPUPack.GFX.Screen);
-			GPUPack.GFX.S = GPUPack.GFX.Screen;
-			GPUPack.GFX.Delta = (GPUPack.GFX.SubScreen - GPUPack.GFX.Screen) >> 1;
-			orgS9xUpdateScreen();
-			/*if (!os9x_render)	{
-				dst=(u32*)(0x44000000+512*2*(272*swap_buf+starty ));
-				for (int y=endy-starty+1;y;y--,dst+=256/2) __memcpy4a((long unsigned int*)dst,(long unsigned int*)src,256*2/4);
-			} else*/ {
-				for (int y=endy-starty+1;y;y--)
-					__memcpy4a(
-						(long unsigned int*)(0x44000000+512*272*2*2+256*240*2+2*256*256*2+starty*256*2),
-						(long unsigned int*)(GPUPack.GFX.Screen+starty*GPUPack.GFX.Pitch2),
-						256*2/4);
-			}
-			// put back cache off and writeback Dcache
-			GPUPack.GFX.Screen = (uint8*)CACHE_OFF(GPUPack.GFX.Screen);
-			//sceKernelDcacheWritebackInvalidateAll();
-			sceKernelDcacheWritebackAll();
-			//sceKernelDcacheWritebackInvalidateRange((void*)(0x04000000+2*512*272*2),256*240*2/*+3*256*256*2*/);
-		}
-		ResetClipWindowsFix();
-		return;
-	case 4:
-	  	if ((IPPU.ClipFixMaxCount>1 || IPPU.MainColorCount>0 || IPPU.FixColorCount>0 || (endy-starty+1>=PSP_GU_RENDER_MIN_UPDATED_LINES))&&
-			!((os9x_hack&OLD_PSP_ACCEL)&&(PPUPack.PPU.BGMode==2)&&(!Settings.WrestlemaniaArcade)) &&  // BGOffset Mode
-			!((os9x_hack&OLD_PSP_ACCEL)&&(PPUPack.PPU.BGMode==4))																	  // BGOffset Mode
-			&&(PPUPack.PPU.BGMode!=7))
-		{							//mode 7
-			if(IPPU.ClipFixMaxCount==0 && IPPU.MainColorCount==0 && IPPU.FixColorCount==0 )
-				pspS9xUpdateScreen();
-			else
-			{
-				pspS9xUpdateScreenFix();
-			}	
-			ResetClipWindowsFix();
-			return;
-		}else
-		{						//go for fast software mode, so continue & update at the end
-		}
-  default:
-	  break;
-  }
-    // software rendering. so cache on!
-	GPUPack.GFX.Screen = (uint8*)CACHE_ON(GPUPack.GFX.Screen);
-	GPUPack.GFX.S = GPUPack.GFX.Screen;
-    
-    os9x_SetTileRender(0);
-    
-    if (os9x_ColorsChanged)
-    {
-#ifdef PROFILING
-	PROF_START(10);
-#endif    
-	    //memset(IPPU.TileCached[TILE_2BIT],0,(MAX_2BIT_TILES+MAX_4BIT_TILES+MAX_8BIT_TILES)<<1);
-	    uint8 *p=IPPU.TileCached[TILE_2BIT]+1;
-	    for (int i=(MAX_2BIT_TILES+MAX_4BIT_TILES+MAX_8BIT_TILES);i;i--,p+=2) *p=0xFF;
-	    //asmClearBufferFast32_16(IPPU.TileCached[TILE_2BIT],0,(MAX_2BIT_TILES+MAX_4BIT_TILES+MAX_8BIT_TILES)<<1);
-	    os9x_ColorsChanged=0;
-#ifdef PROFILING
-	PROF_END(10);
-#endif
-	    
-	}
-    
-    uint32 back;
-        
-    //mario hack : fixed colour addition on backdrop colour
-    if (!(ROM_GLOBAL [0x2131] & 0x80) &&(ROM_GLOBAL[0x2131] & 0x20) &&
-		    (PPUPack.PPU.FixedColourRed || PPUPack.PPU.FixedColourGreen || PPUPack.PPU.FixedColourBlue))
-	{
-	    back = (IPPU.XB[PPUPack.PPU.FixedColourRed]) |
-	    	   (IPPU.XB[PPUPack.PPU.FixedColourGreen] << 5) | 
-	    	   (IPPU.XB[PPUPack.PPU.FixedColourBlue]<<10 );
-	    back = (back << 16) | back;
-	}
-    else
-    {
-    	back = IPPU.ScreenColors [0] | (IPPU.ScreenColors [0] << 16);
-    }
-    
-    if (PPUPack.PPU.ForcedBlanking) back = BLACK | (BLACK << 16);
-    
-#ifdef PROFILING
-PROF_START(11);
-#endif
-
-
-	
-	if (!os9x_fastsprite) asmClearScreenFast8(GPUPack.GFX.ZBuffer,starty,endy,0xFFFFFFFF);	
-//	if (os9x_softrendering)
-	{
-		asmClearScreenFast16(GPUPack.GFX.Screen,starty,endy,back);	
-	}
-		
-	if ((os9x_ShowSub==4)&&(ADD_OR_SUB_ON_ANYTHING)
-		&& ( (GPUPack.GFX.r2130 & 0x30) != 0x30)
-		&& ( !((GPUPack.GFX.r2130 & 0x30) == 0x10) && ( IPPU.Clip[1].Count[5] == 0))
-		&& ANYTHING_ON_SUB /*hack*/ )
-	{
-		asmClearScreenFast16(GPUPack.GFX.SubScreen,starty,endy,/*back*/0);
-	}
-	
-#ifdef PROFILING
-PROF_END(11);
-#endif
-	
-	if (!PPUPack.PPU.ForcedBlanking)
-	{
-	
-#ifdef PROFILING
-	PROF_START(12);
-#endif
-	
-	
-	    GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];
-
-
-	int32 BG0 = ON_MAIN(0);// &&  os9x_BG0;
-	int32 BG1 = ON_MAIN(1);// &&  os9x_BG1;
-	int32 BG2 = ON_MAIN(2);// &&  os9x_BG2;
-	int32 BG3 = ON_MAIN(3);// &&  os9x_BG3;
-	int32 OB  = ON_MAIN(4);// &&  os9x_OBJ;
-	    
-	int32 BG0_SUB,BG1_SUB,BG2_SUB,BG3_SUB,OB_SUB;
-	if (ADD_OR_SUB_ON_ANYTHING)
-	{
-	 	BG0_SUB = ON_SUB(0);// &&  os9x_BG0;
-	   	BG1_SUB = ON_SUB(1);// &&  os9x_BG1;
-	    BG2_SUB = ON_SUB(2);// &&  os9x_BG2;
-	    BG3_SUB = ON_SUB(3);// &&  os9x_BG3;
-	    OB_SUB = ON_SUB(4);// &&  os9x_OBJ;
-	} else BG0_SUB=BG1_SUB=BG2_SUB=BG3_SUB=OB_SUB=0;
-	
-	if ((os9x_ShowSub==4)&&(ADD_OR_SUB_ON_ANYTHING)
-			&& ( (GPUPack.GFX.r2130 & 0x30) != 0x30)
-			&& ( !((GPUPack.GFX.r2130 & 0x30) == 0x10) && ( IPPU.Clip[1].Count[5] == 0))
-			&& ANYTHING_ON_SUB /*hack*/)
-	{
-	
-		if (PPUPack.PPU.BGMode <= 1)
-	    {
-			
-	    	if (ROM_GLOBAL [0x2105] & 8)
-	    	{
-	    		
-	    		GPUPack.GFX.S = GPUPack.GFX.SubScreen;
-	    		if (BG3_SUB && PPUPack.PPU.BGMode == 0)	{GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 3,0);}
-				if (BG2_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 2,0);}
-				if (OB_SUB)	{GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];if (!os9x_fastsprite) DrawOBJSNew (0);else DrawOBJSFastNew(0);}				
-				if (BG3_SUB && PPUPack.PPU.BGMode == 0)	{GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 3, 1);}				
-				if (OB_SUB)	{GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];if (!os9x_fastsprite) DrawOBJSNew (1);else DrawOBJSFastNew(1);}
-				if (BG1_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 1, 0);}				
-				if (BG0_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 0, 0);}
-				if (OB_SUB)	{GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];if (!os9x_fastsprite) DrawOBJSNew (2);else DrawOBJSFastNew(2);}																		
-				if (BG1_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 1, 1);}						
-				if (BG0_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 0, 1);}				
-				if (OB_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];if (!os9x_fastsprite) DrawOBJSNew (3);else DrawOBJSFastNew(3);}				
-				if (BG2_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 2, 1);}
-				
-				asmClearScreenFast8(GPUPack.GFX.ZBuffer,starty,endy,0xFFFFFFFF);	
-				asmClearScreenFast8(GPUPack.GFX.SubZBuffer,starty,endy,0);	
-				
-	    		GPUPack.GFX.S = GPUPack.GFX.Screen;	    		
-
-		    	if (BG3 && PPUPack.PPU.BGMode == 0)	{os9x_SetTileRender(SUB_OR_ADD(3));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 3,0);}
-				if (BG2){os9x_SetTileRender(SUB_OR_ADD(2));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 2,0);}
-				if (OB)	{os9x_SetTileRender(SUB_OR_ADD(4));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];if (!os9x_fastsprite) DrawOBJSNew (0,TRUE);else DrawOBJSFastNew(0);}				
-				if (BG3 && PPUPack.PPU.BGMode == 0)	{os9x_SetTileRender(SUB_OR_ADD(3));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 3, 1);}				
-				if (OB)	{os9x_SetTileRender(SUB_OR_ADD(4));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];if (!os9x_fastsprite) DrawOBJSNew (1,TRUE);else DrawOBJSFastNew(1);}
-				if (BG1){os9x_SetTileRender(SUB_OR_ADD(1));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 1, 0);}				
-				if (BG0){os9x_SetTileRender(SUB_OR_ADD(0));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 0, 0);}
-				if (OB)	{os9x_SetTileRender(SUB_OR_ADD(4));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];if (!os9x_fastsprite) DrawOBJSNew (2,TRUE);else DrawOBJSFastNew(2);}																		
-				if (BG1){os9x_SetTileRender(SUB_OR_ADD(1));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 1, 1);}						
-				if (BG0){os9x_SetTileRender(SUB_OR_ADD(0));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 0, 1);}				
-				if (OB){os9x_SetTileRender(SUB_OR_ADD(4));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];if (!os9x_fastsprite) DrawOBJSNew (3,TRUE);else DrawOBJSFastNew(3);}				
-				if (BG2){os9x_SetTileRender(SUB_OR_ADD(2));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 2, 1);}
-				
-
-	    	}
-	    	else
-	    	{	
-		    	GPUPack.GFX.S = GPUPack.GFX.SubScreen;
-		    	if (BG3_SUB && PPUPack.PPU.BGMode == 0){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 3, 0);}
-				if (BG2_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 2, 0);}
-				if (OB_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];if (!os9x_fastsprite) DrawOBJSNew (0);else DrawOBJSFastNew(0);}
-				if (BG3_SUB && PPUPack.PPU.BGMode == 0){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 3, 1);}
-				if (BG2_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 2, 1);}
-				if (OB_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];if (!os9x_fastsprite) DrawOBJSNew (1);else DrawOBJSFastNew(1);}
-				if (BG1_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 1, 0);}
-				if (BG0_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 0, 0);}
-				if (OB_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];if (!os9x_fastsprite) DrawOBJSNew (2);else DrawOBJSFastNew(2);}
-				if (BG1_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 1, 1);}
-				if (BG0_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 0, 1);}
-				if (OB_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];if (!os9x_fastsprite) DrawOBJSNew (3);else DrawOBJSFastNew(3);}
-	    	    	    
-	    	    asmClearScreenFast8(GPUPack.GFX.ZBuffer,starty,endy,0xFFFFFFFF);
-	    	    asmClearScreenFast8(GPUPack.GFX.SubZBuffer,starty,endy,0);	
-				GPUPack.GFX.S = GPUPack.GFX.Screen;
-
-			    if (BG3 && PPUPack.PPU.BGMode == 0){os9x_SetTileRender(SUB_OR_ADD(3));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 3, 0);}
-				if (BG2){os9x_SetTileRender(SUB_OR_ADD(2));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 2, 0);}
-				if (OB){os9x_SetTileRender(SUB_OR_ADD(4));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];if (!os9x_fastsprite) DrawOBJSNew (0,TRUE);else DrawOBJSFastNew(0);}
-				if (BG3 && PPUPack.PPU.BGMode == 0){os9x_SetTileRender(SUB_OR_ADD(3));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 3, 1);}
-				if (BG2){os9x_SetTileRender(SUB_OR_ADD(2));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 2, 1);}
-				if (OB){os9x_SetTileRender(SUB_OR_ADD(4));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];if (!os9x_fastsprite) DrawOBJSNew (1,TRUE);else DrawOBJSFastNew(1);}
-				if (BG1){os9x_SetTileRender(SUB_OR_ADD(1));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 1, 0);}
-				if (BG0){os9x_SetTileRender(SUB_OR_ADD(0));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 0, 0);}
-				if (OB){os9x_SetTileRender(SUB_OR_ADD(4));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];if (!os9x_fastsprite) DrawOBJSNew (2,TRUE);else DrawOBJSFastNew(2);}
-				if (BG1){os9x_SetTileRender(SUB_OR_ADD(1));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 1, 1);}
-				if (BG0){os9x_SetTileRender(SUB_OR_ADD(0));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 0, 1);}
-				if (OB){os9x_SetTileRender(SUB_OR_ADD(4));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];if (!os9x_fastsprite) DrawOBJSNew (3,TRUE);else DrawOBJSFastNew(3);}
-				
-
-			}			
-	    }
-	    else if (PPUPack.PPU.BGMode != 7)
-	    {	
-		    GPUPack.GFX.S = GPUPack.GFX.SubScreen;
-		    if (BG1_SUB&&(PPUPack.PPU.BGMode!=6)){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 1,0);}
-			if (OB_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];if (!os9x_fastsprite) DrawOBJSNew (0);else DrawOBJSFastNew(0);}			
-			if (BG0_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 0,0);}
-			if (OB_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];if (!os9x_fastsprite) DrawOBJSNew (1);else DrawOBJSFastNew(1);}
-			if (BG1_SUB&&(PPUPack.PPU.BGMode!=6)){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 1,1);}
-			if (OB_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];if (!os9x_fastsprite) DrawOBJSNew (2);else DrawOBJSFastNew(2);}			
-			if (BG0_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 0,1);}
-			if (OB_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];if (!os9x_fastsprite) DrawOBJSNew (3);else DrawOBJSFastNew(3);}
-	    
-	        asmClearScreenFast8(GPUPack.GFX.ZBuffer,starty,endy,0xFFFFFFFF);
-	        asmClearScreenFast8(GPUPack.GFX.SubZBuffer,starty,endy,0);	
-		    GPUPack.GFX.S = GPUPack.GFX.Screen;
-		    
-
-	        if (BG1&&(PPUPack.PPU.BGMode!=6)){os9x_SetTileRender(SUB_OR_ADD(1));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 1,0);}
-			if (OB){os9x_SetTileRender(SUB_OR_ADD(4));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];if (!os9x_fastsprite) DrawOBJSNew (0,TRUE);else DrawOBJSFastNew(0);}			
-			if (BG0){os9x_SetTileRender(SUB_OR_ADD(0));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 0,0);}
-			if (OB){os9x_SetTileRender(SUB_OR_ADD(4));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];if (!os9x_fastsprite) DrawOBJSNew (1,TRUE);else DrawOBJSFastNew(1);}
-			if (BG1&&(PPUPack.PPU.BGMode!=6)){os9x_SetTileRender(SUB_OR_ADD(1));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 1,1);}
-			if (OB){os9x_SetTileRender(SUB_OR_ADD(4));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];if (!os9x_fastsprite) DrawOBJSNew (2,TRUE);else DrawOBJSFastNew(2);}			
-			if (BG0){os9x_SetTileRender(SUB_OR_ADD(0));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 0,1);}
-			if (OB){os9x_SetTileRender(SUB_OR_ADD(4));GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];if (!os9x_fastsprite) DrawOBJSNew (3,TRUE);else DrawOBJSFastNew(3);}
-			
-
-	    }
-	    else	    
-	    {
-	    	//Mod 7
-			if (OB)
-			{
-			    FIXCLIP(4);
-		    	if (!os9x_fastsprite) DrawOBJSNew (0);
-				    else DrawOBJSFastNew(0);
-
-			}				
-			if (BG0 || ((ROM_GLOBAL [0x2133] & 0x40) && BG1))
-			{
-			    //int bg;
-			    FIXCLIP(0);
-			    if (OB&&(ROM_GLOBAL [0x2133] & 0x40))
-			    {
-			    	
-			    	info(32,11,"mode 7 ext");
-					GPUPack.GFX.Mode7Mask = 0x7f;
-					GPUPack.GFX.Mode7PriorityMask = 0x80;
-					//bg = 1;
-					
-					//int pitch;
-					/*if (os9x_softrendering)*/// pitch=256;
-//					else pitch=320;
-
-					DrawBGMode7Background16PrioNew ((uint16*)GPUPack.GFX.Screen, 1,0);
-
-			    	FIXCLIP(4);	    	
-					if (!os9x_fastsprite) DrawOBJSNew (1);
-				    else DrawOBJSFastNew(1);
-					
-					DrawBGMode7Background16PrioNew ((uint16*)GPUPack.GFX.Screen, 1,1);
-										
-					FIXCLIP(4);	    	
-					if (!os9x_fastsprite) DrawOBJSNew (2);
-				    else DrawOBJSFastNew(2);
-					if (!os9x_fastsprite) DrawOBJSNew (3);
-				    else DrawOBJSFastNew(3);
-			    }
-			    
-			    else
-			    {
-			    	info(32,11,"mode 7 norm");
-					GPUPack.GFX.Mode7Mask = 0xff;
-					GPUPack.GFX.Mode7PriorityMask = 0;
-					//bg = 0;
-					
-					//int pitch;
-					/*if (os9x_softrendering)*/// pitch=256;
-					//else pitch=320;
-					
-					DrawBGMode7Background16New ((uint16*)GPUPack.GFX.Screen, 0);
-				    	
-				    if (OB)
-					{
-					    FIXCLIP(4);		
-					    if (!os9x_fastsprite) 
-					    {
-					    	DrawOBJSNew (1);
-					    	DrawOBJSNew (2);
-					    	DrawOBJSNew (3);
-					    }
-					    else 
-					    {
-					    	DrawOBJSFastNew(1);
-					    	DrawOBJSFastNew(2);
-					    	DrawOBJSFastNew(3);
-						}
-					}				
-			    }			    
-			}
-			else
-			{
-				if (OB)
+				if ((VOffset + Y2) & 8)
 				{
-				    FIXCLIP(4);		
-				    if (!os9x_fastsprite) 
-					{
-					   	DrawOBJSNew (1);
-					   	DrawOBJSNew (2);
-					   	DrawOBJSNew (3);
-					}
-					else 
-					{
-					   	DrawOBJSFastNew(1);
-					   	DrawOBJSFastNew(2);
-					   	DrawOBJSFastNew(3);
-					}
-				}				
-			}
-	    }
-	
-	
-	}
-	else
-	{
-		switch (os9x_ShowSub&3)
-		{
-			case 3:
-				//Only one, SUB
-				BG0=BG1=BG2=BG3=OB=0;
-				break;
-			case 2:
-				//Only one, MAIN
-				BG0_SUB=BG1_SUB=BG2_SUB=BG3_SUB=OB_SUB=0;
-				break;
-			case 1:
-				//Both, equal priority
-				BG0|=BG0_SUB;
-				BG1|=BG1_SUB;
-				BG2|=BG2_SUB;
-				BG3|=BG3_SUB;
-				OB|=OB_SUB;
-				
-				BG0_SUB=BG1_SUB=BG2_SUB=BG3_SUB=OB_SUB=0;
-				break;
-			case 0:		
-				//Both, MAIN has priority
-				BG0_SUB = BG0_SUB && (!BG0);
-				BG1_SUB = BG1_SUB && (!BG1);
-				BG2_SUB = BG2_SUB && (!BG2);
-				BG3_SUB = BG3_SUB && (!BG3);
-				OB_SUB = OB_SUB && (!OB);
-				break;
-		}	    
-	    
-	    if (PPUPack.PPU.BGMode <= 1)
-	    {
-			
-	    	if (ROM_GLOBAL [0x2105] & 8)
-	    	{
-	    		if (BG3_SUB && PPUPack.PPU.BGMode == 0)	{GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 3,0);}
-				if (BG2_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 2,0);}
-				if (OB_SUB)	{GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];if (!os9x_fastsprite) DrawOBJSNew (0);else DrawOBJSFastNew(0);}				
-				if (BG3_SUB && PPUPack.PPU.BGMode == 0)	{GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 3, 1);}				
-				if (OB_SUB)	{GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];if (!os9x_fastsprite) DrawOBJSNew (1);else DrawOBJSFastNew(1);}
-				if (BG1_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 1, 0);}				
-				if (BG0_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 0, 0);}
-				if (OB_SUB)	{GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];if (!os9x_fastsprite) DrawOBJSNew (2);else DrawOBJSFastNew(2);}																		
-				if (BG1_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 1, 1);}						
-				if (BG0_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 0, 1);}				
-				if (OB_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];if (!os9x_fastsprite) DrawOBJSNew (3);else DrawOBJSFastNew(3);}				
-				if (BG2_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 2, 1);}
-	    	
-	    	
-		    	if (BG3 && PPUPack.PPU.BGMode == 0)	{GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 3,0);}
-				if (BG2){GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 2,0);}
-				if (OB)	{GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];if (!os9x_fastsprite) DrawOBJSNew (0);else DrawOBJSFastNew(0);}				
-				if (BG3 && PPUPack.PPU.BGMode == 0)	{GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 3, 1);}				
-				if (OB)	{GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];if (!os9x_fastsprite) DrawOBJSNew (1);else DrawOBJSFastNew(1);}
-				if (BG1){GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 1, 0);}				
-				if (BG0){GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 0, 0);}
-				if (OB)	{GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];if (!os9x_fastsprite) DrawOBJSNew (2);else DrawOBJSFastNew(2);}																		
-				if (BG1){GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 1, 1);}						
-				if (BG0){GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 0, 1);}				
-				if (OB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];if (!os9x_fastsprite) DrawOBJSNew (3);else DrawOBJSFastNew(3);}				
-				if (BG2){GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 2, 1);}
-	    	}
-	    	else
-	    	{	
-		    	if (BG3_SUB && PPUPack.PPU.BGMode == 0){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 3, 0);}
-				if (BG2_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 2, 0);}
-				if (OB_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];if (!os9x_fastsprite) DrawOBJSNew (0);else DrawOBJSFastNew(0);}
-				if (BG3_SUB && PPUPack.PPU.BGMode == 0){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 3, 1);}
-				if (BG2_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 2, 1);}
-				if (OB_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];if (!os9x_fastsprite) DrawOBJSNew (1);else DrawOBJSFastNew(1);}
-				if (BG1_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 1, 0);}
-				if (BG0_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 0, 0);}
-				if (OB_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];if (!os9x_fastsprite) DrawOBJSNew (2);else DrawOBJSFastNew(2);}
-				if (BG1_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 1, 1);}
-				if (BG0_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 0, 1);}
-				if (OB_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];if (!os9x_fastsprite) DrawOBJSNew (3);else DrawOBJSFastNew(3);}
-	    	    	    
-			    if (BG3 && PPUPack.PPU.BGMode == 0){GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 3, 0);}
-				if (BG2){GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 2, 0);}
-				if (OB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];if (!os9x_fastsprite) DrawOBJSNew (0);else DrawOBJSFastNew(0);}
-				if (BG3 && PPUPack.PPU.BGMode == 0){GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 3, 1);}
-				if (BG2){GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 2, 1);}
-				if (OB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];if (!os9x_fastsprite) DrawOBJSNew (1);else DrawOBJSFastNew(1);}
-				if (BG1){GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 1, 0);}
-				if (BG0){GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 0, 0);}
-				if (OB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];if (!os9x_fastsprite) DrawOBJSNew (2);else DrawOBJSFastNew(2);}
-				if (BG1){GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 1, 1);}
-				if (BG0){GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 0, 1);}
-				if (OB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];if (!os9x_fastsprite) DrawOBJSNew (3);else DrawOBJSFastNew(3);}
-			}			
-	    }
-	    else if (PPUPack.PPU.BGMode != 7)
-	    {	
-		    if (BG1_SUB&&(PPUPack.PPU.BGMode!=6)){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 1,0);}
-			if (OB_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];if (!os9x_fastsprite) DrawOBJSNew (0);else DrawOBJSFastNew(0);}			
-			if (BG0_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 0,0);}
-			if (OB_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];if (!os9x_fastsprite) DrawOBJSNew (1);else DrawOBJSFastNew(1);}
-			if (BG1_SUB&&(PPUPack.PPU.BGMode!=6)){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 1,1);}
-			if (OB_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];if (!os9x_fastsprite) DrawOBJSNew (2);else DrawOBJSFastNew(2);}			
-			if (BG0_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];DrawBackgroundNew (PPUPack.PPU.BGMode, 0,1);}
-			if (OB_SUB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];if (!os9x_fastsprite) DrawOBJSNew (3);else DrawOBJSFastNew(3);}
-	    
-	        if (BG1&&(PPUPack.PPU.BGMode!=6)){GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 1,0);}
-			if (OB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];if (!os9x_fastsprite) DrawOBJSNew (0);else DrawOBJSFastNew(0);}			
-			if (BG0){GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 0,0);}
-			if (OB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];if (!os9x_fastsprite) DrawOBJSNew (1);else DrawOBJSFastNew(1);}
-			if (BG1&&(PPUPack.PPU.BGMode!=6)){GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 1,1);}
-			if (OB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];if (!os9x_fastsprite) DrawOBJSNew (2);else DrawOBJSFastNew(2);}			
-			if (BG0){GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];DrawBackgroundNew (PPUPack.PPU.BGMode, 0,1);}
-			if (OB){GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];if (!os9x_fastsprite) DrawOBJSNew (3);else DrawOBJSFastNew(3);}
-	    }
-	    else	    
-	    {
-	    	//Mod 7
-			if (OB)
-			{
-			    FIXCLIP(4);
-		    	if (!os9x_fastsprite) DrawOBJSNew (0);
-				    else DrawOBJSFastNew(0);
-
-			}				
-			if (BG0 || ((ROM_GLOBAL [0x2133] & 0x40) && BG1))
-			{
-			    //int bg;
-			    FIXCLIP(0);
-			    if (OB&&(ROM_GLOBAL [0x2133] & 0x40))
-			    {
-			    	info(32,11,"mode 7 ext");
-					GPUPack.GFX.Mode7Mask = 0x7f;
-					GPUPack.GFX.Mode7PriorityMask = 0x80;
-					//bg = 1;
-					
-					//int pitch;
-					/*if (os9x_softrendering)*/ //pitch=256;
-					//else pitch=320;
-
-					DrawBGMode7Background16PrioNew ((uint16*)GPUPack.GFX.Screen, 1,0);
-
-			    	FIXCLIP(4);	    	
-					if (!os9x_fastsprite) DrawOBJSNew (1);
-				    else DrawOBJSFastNew(1);
-					
-					DrawBGMode7Background16PrioNew ((uint16*)GPUPack.GFX.Screen, 1,1);
-										
-					FIXCLIP(4);	    	
-					if (!os9x_fastsprite) DrawOBJSNew (2);
-				    else DrawOBJSFastNew(2);
-					if (!os9x_fastsprite) DrawOBJSNew (3);
-				    else DrawOBJSFastNew(3);
-			    }
-			    
-			    else
-			    {
-			    	info(32,11,"mode 7 norm");
-					GPUPack.GFX.Mode7Mask = 0xff;
-					GPUPack.GFX.Mode7PriorityMask = 0;
-					//bg = 0;
-					
-					//int pitch;
-					/*if (os9x_softrendering)*/ //pitch=256;
-					//else pitch=320;
-					
-					/*int x;
-					for (x=0;x<32768;x++){
-						VRAMmode7[x]=VRAM[x<<1];
-						VRAMmode7[x|32768]=VRAM[(x<<1)|1];
-					}*/
-					
-					
-					DrawBGMode7Background16New ((uint16*)GPUPack.GFX.Screen, 0);
-				  
-				    	
-				    if (OB)
-					{
-					    FIXCLIP(4);		
-					    if (!os9x_fastsprite) 
-					    {
-					    	DrawOBJSNew (1);
-					    	DrawOBJSNew (2);
-					    	DrawOBJSNew (3);
-					    }
-					    else 
-					    {
-					    	DrawOBJSFastNew(1);
-					    	DrawOBJSFastNew(2);
-					    	DrawOBJSFastNew(3);
-						}
-					}				
-			    }			    
-			}
-			else
-			{
-				if (OB)
+					t1 = 16;
+					t2 = 0;
+				}
+				else
 				{
-				    FIXCLIP(4);		
-				    if (!os9x_fastsprite) 
-					{
-					   	DrawOBJSNew (1);
-					   	DrawOBJSNew (2);
-					   	DrawOBJSNew (3);
-					}
-					else 
-					{
-					   	DrawOBJSFastNew(1);
-					   	DrawOBJSFastNew(2);
-					   	DrawOBJSFastNew(3);
-					}
-				}				
+					t1 = 0;
+					t2 = 16;
+				}
+
+				uint16	*b1, *b2;
+
+				if (TilemapRow & 0x20)
+				{
+					b1 = SC2;
+					b2 = SC3;
+				}
+				else
+				{
+					b1 = SC0;
+					b2 = SC1;
+				}
+
+				b1 += (TilemapRow & 0x1f) << 5;
+				b2 += (TilemapRow & 0x1f) << 5;
+
+				uint32	HPos = (HOffset + Left - (Left % PPU.Mosaic)) & OffsetMask;
+				uint32	HTile = HPos >> 3;
+				uint16	*t;
+
+				if (BG.TileSizeH == 8)
+				{
+					if (HTile > 31)
+						t = b2 + (HTile & 0x1f);
+					else
+						t = b1 + HTile;
+				}
+				else
+				{
+					if (HTile > 63)
+						t = b2 + ((HTile >> 1) & 0x1f);
+					else
+						t = b1 + (HTile >> 1);
+				}
+
+				uint32	w = PPU.Mosaic - (Left % PPU.Mosaic);
+				if (w > Width)
+					w = Width;
+
+				Tile = READ_WORD(t);
+				GFX.Z1 = GFX.Z2 = (Tile & 0x2000) ? Zh : Zl;
+
+				if (BG.TileSizeV == 16)
+					Tile = TILE_PLUS(Tile, ((Tile & V_FLIP) ? t2 : t1));
+
+				if (BG.TileSizeH == 8)
+					DrawPix(Tile, Offset, VirtAlign, HPos & 7, w, Lines);
+				else
+				{
+					if (!(Tile & H_FLIP))
+						DrawPix(TILE_PLUS(Tile, (HTile & 1)), Offset, VirtAlign, HPos & 7, w, Lines);
+					else
+					if (!(Tile & V_FLIP))
+						DrawPix(TILE_PLUS(Tile, 1 - (HTile & 1)), Offset, VirtAlign, HPos & 7, w, Lines);
+				}
+
+				Left += w;
+				Offset += w * PixWidth;
+				Width -= w;
 			}
-	    }
+
+			MosaicStart = 0;
+		}
 	}
-#ifdef PROFILING
-	PROF_END(12);
-#endif
-	    
-	    
-	}
-    
-    IPPU.PreviousLine = IPPU.CurrentLine;
-  if (os9x_softrendering==4){  
-		u32 *src,*dst;
-		src=(u32*)(GPUPack.GFX.Screen+starty*GPUPack.GFX.Pitch2);		
-		/*if (!os9x_render)	{
-				dst=(u32*)(0x44000000+512*2*(272*swap_buf+starty ));
-				for (int y=endy-starty+1;y;y--,dst+=256/2) __memcpy4a((long unsigned int*)dst,(long unsigned int*)src,256*2/4);				
-			} else*/ {
-				dst=(u32*)(0x44000000+512*272*2*2+256*240*2+2*256*256*2+starty*256*2 );
-				for (int y=endy-starty+1;y;y--) __memcpy4a((long unsigned int*)dst,(long unsigned int*)src,256*2/4);				
-			}
-	}
-	// put back cache off and writeback Dcache
-	GPUPack.GFX.Screen = (uint8*)CACHE_OFF(GPUPack.GFX.Screen);
-	sceKernelDcacheWritebackAll();
-	//sceKernelDcacheWritebackInvalidateAll();
-	ResetClipWindowsFix();
-			
-#ifdef PROFILING
-	PROF_END(8);
-#endif    
 }
+
+static inline void DrawBackgroundMode7 (int bg, void (*DrawMath) (uint32, uint32, int), void (*DrawNomath) (uint32, uint32, int), int D)
+{
+	for (int clip = 0; clip < GFX.Clip[bg].Count; clip++)
+	{
+		GFX.ClipColors = !(GFX.Clip[bg].DrawMode[clip] & 1);
+
+		if (BG.EnableMath && (GFX.Clip[bg].DrawMode[clip] & 2))
+			DrawMath(GFX.Clip[bg].Left[clip], GFX.Clip[bg].Right[clip], D);
+		else
+			DrawNomath(GFX.Clip[bg].Left[clip], GFX.Clip[bg].Right[clip], D);
+	}
+}
+
+static inline void DrawBackdrop (void)
+{
+	uint32	Offset = GFX.StartY * GFX.PPL;
+
+	for (int clip = 0; clip < GFX.Clip[5].Count; clip++)
+	{
+		GFX.ClipColors = !(GFX.Clip[5].DrawMode[clip] & 1);
+
+		if (BG.EnableMath && (GFX.Clip[5].DrawMode[clip] & 2))
+			GFX.DrawBackdropMath(Offset, GFX.Clip[5].Left[clip], GFX.Clip[5].Right[clip]);
+		else
+			GFX.DrawBackdropNomath(Offset, GFX.Clip[5].Left[clip], GFX.Clip[5].Right[clip]);
+	}
+}
+
+void S9xReRefresh (void)
+{
+	// Be careful when calling this function from the thread other than the emulation one...
+	// Here it's assumed no drawing occurs from the emulation thread when Settings.Paused is TRUE.
+	if (Settings.Paused)
+		S9xDeinitUpdate(IPPU.RenderedScreenWidth, IPPU.RenderedScreenHeight);
+}
+
+void S9xSetInfoString (const char *string)
+{
+	if (Settings.InitialInfoStringTimeout > 0)
+	{
+		GFX.InfoString = string;
+		GFX.InfoStringTimeout = Settings.InitialInfoStringTimeout;
+		S9xReRefresh();
+	}
+}
+
+#include "var8x10font.h"
+static const int font_width = 8;
+static const int font_height = 10;
+
+static inline int CharWidth(uint8 c)
+{
+	return font_width - var8x10font_kern[c - 32][0] - var8x10font_kern[c - 32][1];
+}
+
+static int StringWidth(const char* str)
+{
+	int length = strlen(str);
+	int pixcount = 0;
+
+	if (length > 0)
+		pixcount++;
+
+	for (int i = 0; i < length; i++)
+	{
+		pixcount += (CharWidth(str[i]) - 1);
+	}
+
+	return pixcount;
+}
+
+static void VariableDisplayChar(int x, int y, uint8 c, bool monospace = false, int overlap = 0)
+{
+	int cindex = c - 32;
+	int crow = cindex >> 4;
+	int ccol = cindex & 15;
+	int cwidth = font_width - (monospace ? 0 : (var8x10font_kern[cindex][0] + var8x10font_kern[cindex][1]));
+
+	int	line = crow * font_height;
+	int	offset = ccol * font_width + (monospace ? 0 : var8x10font_kern[cindex][0]);
+	int scale = IPPU.RenderedScreenWidth / SNES_WIDTH;
+
+	uint16* s = GFX.Screen + y * GFX.RealPPL + x * scale;
+
+	for (int h = 0; h < font_height; h++, line++, s += GFX.RealPPL - cwidth * scale)
+	{
+		for (int w = 0; w < cwidth; w++, s++)
+		{
+			if (var8x10font[line][offset + w] == '#')
+				*s = Settings.DisplayColor;
+			else if (var8x10font[line][offset + w] == '.')
+				*s = 0x0000;
+			//            else if (!monospace && w >= overlap)
+			//                *s = (*s & 0xf7de) >> 1;
+			//                *s = (*s & 0xe79c) >> 2;
+
+			if (scale > 1)
+			{
+				s[1] = s[0];
+				s++;
+			}
+		}
+	}
+}
+
+void S9xVariableDisplayString(const char* string, int linesFromBottom,	int pixelsFromLeft, bool allowWrap, int type)
+{
+	if (GFX.ScreenBuffer.empty() || IPPU.RenderedScreenWidth == 0)
+		return;
+
+	bool monospace = true;
+	if (type == S9X_NO_INFO)
+	{
+		if (linesFromBottom <= 0)
+			linesFromBottom = 1;
+
+		if (linesFromBottom >= 5 && !Settings.DisplayPressedKeys)
+		{
+			if (!Settings.DisplayPressedKeys)
+				linesFromBottom -= 3;
+			else
+				linesFromBottom -= 1;
+		}
+
+		if (pixelsFromLeft > 128)
+			pixelsFromLeft = SNES_WIDTH - StringWidth(string);
+
+		monospace = false;
+	}
+
+	int min_lines = 1;
+	std::string msg(string);
+	for (auto& c : msg)
+		if (c == '\n')
+			min_lines++;
+	if (min_lines > linesFromBottom)
+		linesFromBottom = min_lines;
+
+	int dst_x = pixelsFromLeft;
+	int dst_y = IPPU.RenderedScreenHeight - (font_height)*linesFromBottom;
+	int len = strlen(string);
+
+	if (IPPU.RenderedScreenHeight % 224 && !Settings.ShowOverscan)
+		dst_y -= 8;
+	else if (Settings.ShowOverscan)
+		dst_y += 8;
+
+	int overlap = 0;
+
+	for (int i = 0; i < len; i++)
+	{
+		int cindex = (uint8)string[i] - 32;
+		int char_width = font_width - (monospace ? 1 : (var8x10font_kern[cindex][0] + var8x10font_kern[cindex][1]));
+
+		if (dst_x + char_width > SNES_WIDTH || string[i] == '\n')
+		{
+			if (!allowWrap)
+				break;
+
+			linesFromBottom--;
+			dst_y = IPPU.RenderedScreenHeight - font_height * linesFromBottom;
+			dst_x = pixelsFromLeft;
+
+			if (dst_y >= IPPU.RenderedScreenHeight)
+				break;
+		}
+
+		if (string[i] == '\n')
+			continue;
+
+		VariableDisplayChar(dst_x, dst_y, string[i], monospace, overlap);
+
+		dst_x += char_width - 1;
+		overlap = 1;
+	}
+}
+
+static void DisplayStringFromBottom(const char* string, int linesFromBottom, int pixelsFromLeft, bool allowWrap)
+{
+	if (S9xCustomDisplayString)
+	{
+		S9xCustomDisplayString(string, linesFromBottom, pixelsFromLeft, allowWrap, S9X_NO_INFO);
+		return;
+	}
+
+	S9xVariableDisplayString(string, linesFromBottom, pixelsFromLeft, allowWrap, S9X_NO_INFO);
+}
+
+static void S9xDisplayStringType(const char* string, int linesFromBottom, int pixelsFromLeft, bool allowWrap, int type)
+{
+	if (S9xCustomDisplayString)
+	{
+		S9xCustomDisplayString(string, linesFromBottom, pixelsFromLeft, allowWrap, type);
+		return;
+	}
+
+	S9xVariableDisplayString(string, linesFromBottom, pixelsFromLeft, allowWrap, type);
+}
+
+#ifndef S9xDisplayString
+#define S9xDisplayString DisplayStringFromBottom
+#endif
+
+static void DisplayTime (void)
+{
+	char string[10];
+
+	time_t rawtime;
+	struct tm *timeinfo;
+
+	time (&rawtime);
+	timeinfo = localtime(&rawtime);
+
+	sprintf(string, "%02u:%02u", timeinfo->tm_hour, timeinfo->tm_min);
+	S9xDisplayString(string, 0, 0, false);
+}
+
+static void DisplayFrameRate (void)
+{
+	char	string[10];
+	static uint32 lastFrameCount = 0, calcFps = 0;
+	static time_t lastTime = time(NULL);
+
+	time_t currTime = time(NULL);
+	if (lastTime != currTime) {
+		if (lastFrameCount < IPPU.TotalEmulatedFrames) {
+			calcFps = (IPPU.TotalEmulatedFrames - lastFrameCount) / (uint32)(currTime - lastTime);
+		}
+		lastTime = currTime;
+		lastFrameCount = IPPU.TotalEmulatedFrames;
+	}
+	sprintf(string, "%u fps", calcFps);
+	S9xDisplayString(string, 2, IPPU.RenderedScreenWidth - (font_width - 1) * strlen(string) - 1, false);
+
+#ifdef DEBUGGER
+	const int	len = 8;
+	sprintf(string, "%02d/%02d %02d", (int) IPPU.DisplayedRenderedFrameCount, (int) Memory.ROMFramesPerSecond, (int) IPPU.FrameCount);
+#else
+	const int	len = 5;
+	sprintf(string, "%02d/%02d",      (int) IPPU.DisplayedRenderedFrameCount, (int) Memory.ROMFramesPerSecond);
+#endif
+
+	S9xDisplayString(string, 1, IPPU.RenderedScreenWidth - (font_width - 1) * len - 1, false);
+}
+
+static void DisplayPressedKeys (void)
+{
+	static unsigned char	KeyMap[]   = { '0', '1', '2', 'R', 'L', 'X', 'A', 225, 224, 227, 226, 'S', 's', 'Y', 'B' };
+	static int		KeyOrder[] = { 8, 10, 7, 9, 0, 6, 14, 13, 5, 1, 4, 3, 2, 11, 12 }; // < ^ > v   A B Y X  L R  S s
+
+	enum controllers	controller;
+    int					line = Settings.DisplayMovieFrame && S9xMovieActive() ? 2 : 1;
+	int8				ids[4];
+	char				string[255];
+
+	for (int port = 0; port < 2; port++)
+	{
+		S9xGetController(port, &controller, &ids[0], &ids[1], &ids[2], &ids[3]);
+
+		switch (controller)
+		{
+			case CTL_MOUSE:
+			{
+				uint8 buf[5];
+				if (!MovieGetMouse(port, buf))
+					break;
+				int16 x = READ_WORD(buf);
+				int16 y = READ_WORD(buf + 2);
+				uint8 buttons = buf[4];
+				sprintf(string, "#%d %d: (%03d,%03d) %c%c", port + 1, ids[0] + 1, x, y,
+						(buttons & 0x40) ? 'L' : ' ', (buttons & 0x80) ? 'R' : ' ');
+				S9xDisplayStringType(string, line++, 1, false, S9X_PRESSED_KEYS_INFO);
+				break;
+			}
+
+			case CTL_SUPERSCOPE:
+			{
+				uint8 buf[6];
+				if (!MovieGetScope(port, buf))
+					break;
+				int16 x = READ_WORD(buf);
+				int16 y = READ_WORD(buf + 2);
+				uint8 buttons = buf[4];
+				sprintf(string, "#%d %d: (%03d,%03d) %c%c%c%c", port + 1, ids[0] + 1, x, y,
+						(buttons & 0x80) ? 'F' : ' ', (buttons & 0x40) ? 'C' : ' ',
+						(buttons & 0x20) ? 'T' : ' ', (buttons & 0x10) ? 'P' : ' ');
+				S9xDisplayStringType(string, line++, 1, false, S9X_PRESSED_KEYS_INFO);
+				break;
+			}
+
+			case CTL_JUSTIFIER:
+			{
+				uint8 buf[11];
+				if (!MovieGetJustifier(port, buf))
+					break;
+				int16 x1 = READ_WORD(buf);
+				int16 x2 = READ_WORD(buf + 2);
+				int16 y1 = READ_WORD(buf + 4);
+				int16 y2 = READ_WORD(buf + 6);
+				uint8 buttons = buf[8];
+				bool8 offscreen1 = buf[9];
+				bool8 offscreen2 = buf[10];
+				sprintf(string, "#%d %d: (%03d,%03d) %c%c%c / (%03d,%03d) %c%c%c", port + 1, ids[0] + 1,
+						x1, y1, (buttons & 0x80) ? 'T' : ' ', (buttons & 0x20) ? 'S' : ' ', offscreen1 ? 'O' : ' ',
+						x2, y2, (buttons & 0x40) ? 'T' : ' ', (buttons & 0x10) ? 'S' : ' ', offscreen2 ? 'O' : ' ');
+				S9xDisplayStringType(string, line++, 1, false, S9X_PRESSED_KEYS_INFO);
+				break;
+			}
+
+			case CTL_JOYPAD:
+			{
+				sprintf(string, "#%d %d:                  ", port + 1, ids[0] + 1);
+				uint16 pad = MovieGetJoypad(ids[0]);
+				for (int i = 0; i < 15; i++)
+				{
+					int j = KeyOrder[i];
+					int mask = (1 << (j + 1));
+					string[6 + i]= (pad & mask) ? KeyMap[j] : ' ';
+				}
+
+				S9xDisplayStringType(string, line++, 1, false, S9X_PRESSED_KEYS_INFO);
+				break;
+			}
+
+			case CTL_MP5:
+			{
+				for (int n = 0; n < 4; n++)
+				{
+					if (ids[n] != -1)
+					{
+						sprintf(string, "#%d %d:                  ", port + 1, ids[n] + 1);
+						uint16 pad = MovieGetJoypad(ids[n]);
+						for (int i = 0; i < 15; i++)
+						{
+							int j = KeyOrder[i];
+							int mask = (1 << (j + 1));
+							string[6 + i]= (pad & mask) ? KeyMap[j] : ' ';
+						}
+
+						S9xDisplayStringType(string, line++, 1, false, S9X_PRESSED_KEYS_INFO);
+					}
+				}
+
+				break;
+			}
+
+			case CTL_MACSRIFLE:
+			{
+				/*
+				uint8 buf[6], *p = buf;
+				MovieGetScope(port, buf);
+				int16 x = READ_WORD(p);
+				int16 y = READ_WORD(p + 2);
+				uint8 buttons = buf[4];
+				sprintf(string, "#%d %d: (%03d,%03d) %c%c%c%c", port, ids[0], x, y,
+						(buttons & 0x80) ? 'F' : ' ', (buttons & 0x40) ? 'C' : ' ',
+						(buttons & 0x20) ? 'T' : ' ', (buttons & 0x10) ? 'P' : ' ');
+				S9xDisplayString(string, line++, 1, false);
+				*/
+				break;
+			}
+
+			case CTL_NONE:
+			{
+				// Display Nothing
+				break;
+			}
+		}
+	}
+}
+
+static void DisplayWatchedAddresses (void)
+{
+	for (unsigned int i = 0; i < sizeof(watches) / sizeof(watches[0]); i++)
+	{
+		if (!watches[i].on)
+			break;
+
+		int32	displayNumber = 0;
+		char	buf[64];
+
+		for (int r = 0; r < watches[i].size; r++)
+			displayNumber += (Cheat.CWatchRAM[(watches[i].address - 0x7E0000) + r]) << (8 * r);
+
+		if (watches[i].format == 1)
+			sprintf(buf, "%s,%du = %u", watches[i].desc, watches[i].size, (unsigned int) displayNumber);
+		else
+		if (watches[i].format == 3)
+			sprintf(buf, "%s,%dx = %X", watches[i].desc, watches[i].size, (unsigned int) displayNumber);
+		else // signed
+		{
+			if (watches[i].size == 1)
+				displayNumber = (int32) ((int8)  displayNumber);
+			else if (watches[i].size == 2)
+				displayNumber = (int32) ((int16) displayNumber);
+			else if (watches[i].size == 3)
+				if (displayNumber >= 8388608)
+					displayNumber -= 16777216;
+
+			sprintf(buf, "%s,%ds = %d", watches[i].desc, watches[i].size, (int) displayNumber);
+		}
+
+		S9xDisplayString(buf, 6 + i, 1, false);
+	}
+}
+
+void S9xDisplayMessages (uint16 *screen, int ppl, int width, int height, int scale)
+{
+	if (Settings.DisplayTime)
+		DisplayTime();
+
+	if (Settings.DisplayFrameRate)
+		DisplayFrameRate();
+
+	if (Settings.DisplayWatchedAddresses)
+		DisplayWatchedAddresses();
+
+	if (Settings.DisplayPressedKeys)
+		DisplayPressedKeys();
+
+	if (Settings.DisplayMovieFrame && S9xMovieActive())
+		S9xDisplayString(GFX.FrameDisplayString, 1, 1, false);
+
+	if (!GFX.InfoString.empty())
+		S9xDisplayString(GFX.InfoString.c_str(), 5, 1, true);
+}
+
+static uint16 get_crosshair_color (uint8 color)
+{
+	switch (color & 15)
+	{
+		case  0: return (BUILD_PIXEL( 0,  0,  0)); // transparent, shouldn't be used
+		case  1: return (BUILD_PIXEL( 0,  0,  0)); // Black
+		case  2: return (BUILD_PIXEL( 8,  8,  8)); // 25Grey
+		case  3: return (BUILD_PIXEL(16, 16, 16)); // 50Grey
+		case  4: return (BUILD_PIXEL(23, 23, 23)); // 75Grey
+		case  5: return (BUILD_PIXEL(31, 31, 31)); // White
+		case  6: return (BUILD_PIXEL(31,  0,  0)); // Red
+		case  7: return (BUILD_PIXEL(31, 16,  0)); // Orange
+		case  8: return (BUILD_PIXEL(31, 31,  0)); // Yellow
+		case  9: return (BUILD_PIXEL( 0, 31,  0)); // Green
+		case 10: return (BUILD_PIXEL( 0, 31, 31)); // Cyan
+		case 11: return (BUILD_PIXEL( 0, 23, 31)); // Sky
+		case 12: return (BUILD_PIXEL( 0,  0, 31)); // Blue
+		case 13: return (BUILD_PIXEL(23,  0, 31)); // Violet
+		case 14: return (BUILD_PIXEL(31,  0, 31)); // Magenta
+		case 15: return (BUILD_PIXEL(31,  0, 16)); // Purple
+	}
+
+	return (0);
+}
+
+void S9xDrawCrosshair (const char *crosshair, uint8 fgcolor, uint8 bgcolor, int16 x, int16 y)
+{
+	if (!crosshair)
+		return;
+
+	int16	r, rx = 1, c, cx = 1, W = SNES_WIDTH, H = PPU.ScreenHeight;
+	uint16	fg, bg;
+
+	x -= 7;
+	y -= 7;
+
+	if (IPPU.DoubleWidthPixels)  { cx = 2; x *= 2; W *= 2; }
+	if (IPPU.DoubleHeightPixels) { rx = 2; y *= 2; H *= 2; }
+
+	fg = get_crosshair_color(fgcolor);
+	bg = get_crosshair_color(bgcolor);
+
+	uint16	*s = GFX.Screen + y * (int32)GFX.RealPPL + x;
+
+	for (r = 0; r < 15 * rx; r++, s += GFX.RealPPL - 15 * cx)
+	{
+		if (y + r < 0)
+		{
+			s += 15 * cx;
+			continue;
+		}
+
+		if (y + r >= H)
+			break;
+
+		for (c = 0; c < 15 * cx; c++, s++)
+		{
+			if (x + c < 0 || s < GFX.Screen)
+				continue;
+
+			if (x + c >= W)
+			{
+				s += 15 * cx - c;
+				break;
+			}
+
+			uint8	p = crosshair[(r / rx) * 15 + (c / cx)];
+
+			if (p == '#' && fgcolor)
+				*s = (fgcolor & 0x10) ? COLOR_ADD::fn1_2(fg, *s) : fg;
+			else
+			if (p == '.' && bgcolor)
+				*s = (bgcolor & 0x10) ? COLOR_ADD::fn1_2(*s, bg) : bg;
+		}
+	}
+}
+

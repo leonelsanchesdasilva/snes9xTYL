@@ -10,6 +10,9 @@
 extern char SaveDir[];
 extern char LaunchDir[];
 
+#include "cheats.h"
+void S9xUpdateCheatsInMemory (void) {}
+
 // Movie stubs (not used on PSP)
 void S9xMovieUpdate (bool addFrame) { (void)addFrame; }
 void S9xMovieUpdateOnReset (void) {}
@@ -28,13 +31,8 @@ void S9xParsePortConfig (ConfigFile &conf, int pass) { (void)conf; (void)pass; }
 // CLI / UI stubs
 void S9xParseArg (char **argv, int &index, int argc) { (void)argv; (void)index; (void)argc; }
 void S9xExtraUsage (void) {}
-void S9xSetInfoString (const char *string) { (void)string; }
 const char * S9xStringInput (const char *message) { (void)message; return NULL; }
 void S9xToggleSoundChannel (int channel) { (void)channel; }
-void S9xDrawCrosshair (const char *crosshair, uint8 fgcolor, uint8 bgcolor, int16 x, int16 y)
-{
-    (void)crosshair; (void)fgcolor; (void)bgcolor; (void)x; (void)y;
-}
 
 std::string S9xGetDirectory (enum s9x_getdirtype dirtype)
 {

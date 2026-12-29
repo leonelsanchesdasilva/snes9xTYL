@@ -1948,7 +1948,7 @@ static void SetGeCallback(void)
 ////////////////////////////////////////////////////////////////////////////////////////
 //
 ////////////////////////////////////////////////////////////////////////////////////////
-bool8 S9xDeinitUpdate (int Width, int Height, bool8 sixteen_bit) {
+bool8 S9xDeinitUpdate (int Width, int Height) {
 
 
 	//if (os9x_hack & HIRES_FIX) {
@@ -1988,25 +1988,32 @@ bool8 S9xDeinitUpdate (int Width, int Height, bool8 sixteen_bit) {
 				break;
 		}
   } else {
+		int sw_w = Width > 0 ? Width : 256;
+		int sw_h = Height > 0 ? Height : os9x_snesheight;
+		int sw_stride = (int)GFX.RealPPL;
 		switch (os9x_render) {
 			case 0:
-				//could be faster since no stretch, use copyimage
-				guDrawBuffer((u16*)(GPUPack.GFX.Screen),256,os9x_snesheight,256,256,os9x_snesheight);
+				guDrawBuffer(GFX.Screen, sw_w, sw_h, sw_stride, 256, sw_h);
 				break;
-			case 1:	guDrawBuffer((u16*)(GPUPack.GFX.Screen),256,os9x_snesheight,256,256*272/os9x_snesheight,272);
+			case 1:	guDrawBuffer(GFX.Screen, sw_w, sw_h, sw_stride, 256*272/sw_h, 272);
 				break;
-			case 2:	guDrawBuffer((u16*)(GPUPack.GFX.Screen),256,os9x_snesheight,256,272*4/3,272);
+			case 2:	guDrawBuffer(GFX.Screen, sw_w, sw_h, sw_stride, 272*4/3, 272);
 				break;
-			case 3:	guDrawBuffer((u16*)(GPUPack.GFX.Screen),256,os9x_snesheight,256,320*272/os9x_snesheight,272);
+			case 3:	guDrawBuffer(GFX.Screen, sw_w, sw_h, sw_stride, 320*272/sw_h, 272);
 				break;
-			case 4:	guDrawBuffer((u16*)(GPUPack.GFX.Screen),256,os9x_snesheight,256,480,272);
+			case 4:	guDrawBuffer(GFX.Screen, sw_w, sw_h, sw_stride, 480, 272);
 				break;
-			case 5:	guDrawBuffer((u16*)(GPUPack.GFX.Screen),256,os9x_snesheight-16,256,480,272);
+			case 5:	guDrawBuffer(GFX.Screen, sw_w, sw_h, sw_stride, 480, 272);
 				break;
 		}
 	}
 
 	return TRUE;
+}
+
+bool8 S9xContinueUpdate (int Width, int Height)
+{
+	return S9xDeinitUpdate(Width, Height);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////

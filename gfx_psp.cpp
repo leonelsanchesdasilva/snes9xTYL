@@ -1409,14 +1409,14 @@ void pspRenderScreen (uint8 *Screen, bool8 sub, uint8 D, uint8 drawmode)
   GPUPack.GFX.S = Screen;
     
   if (!sub) {
-		GPUPack.GFX.pCurrentClip = &IPPU.Clip [0];
+		GPUPack.GFX.pCurrentClip = &IPPU.ClipPSP [0];
 		BG0 = ON_MAIN (0);
 		BG1 = ON_MAIN (1);
 		BG2 = ON_MAIN (2);
 		BG3 = ON_MAIN (3);
 		OB  = ON_MAIN (4);
   } else {
-		GPUPack.GFX.pCurrentClip = &IPPU.Clip [1];
+		GPUPack.GFX.pCurrentClip = &IPPU.ClipPSP [1];
 		BG0 = ON_SUB (0);
 		BG1 = ON_SUB (1);
 		BG2 = ON_SUB (2);
@@ -1577,7 +1577,7 @@ void pspS9xUpdateScreen (){
 	}
 
   if (!os9x_easy&&!PPUPack.PPU.ForcedBlanking && ADD_OR_SUB_ON_ANYTHING && (GPUPack.GFX.r2130 & 0x30) != 0x30 &&
-	  	!((GPUPack.GFX.r2130 & 0x30) == 0x10 && IPPU.Clip[1].Count[5] == 0)){	  		
+	  	!((GPUPack.GFX.r2130 & 0x30) == 0x10 && IPPU.ClipPSP [1].Count[5] == 0)){	  		
 	  fixedcol=((int)(IPPU.XB [PPUPack.PPU.FixedColourRed])<<3)|((int)(IPPU.XB [PPUPack.PPU.FixedColourGreen])<<11)|((int)(IPPU.XB [PPUPack.PPU.FixedColourBlue])<<19);	  	
 	  fixedcol16=((int)(IPPU.XB [PPUPack.PPU.FixedColourRed])<<0)|((int)(IPPU.XB [PPUPack.PPU.FixedColourGreen])<<5)|((int)(IPPU.XB [PPUPack.PPU.FixedColourBlue])<<10);	  	
 info(32,0,"transp");
@@ -1604,7 +1604,7 @@ info(32,0,"transp");
 		sceGuClear(GU_DEPTH_BUFFER_BIT);
 																						  		
 		//subscreen colour window handling
-	  if ( IPPU.Clip [1].Count [5]) {
+	  if ( IPPU.ClipPSP [1].Count [5]) {
 	  	// Colour window enabled on subscreen	  	
 
 info(32,1,"color win sub   ");
@@ -1620,12 +1620,12 @@ info(32,1,"color win sub   ");
 	   		   	
 	   	// then with FixedColour where it will be rendered
 	   	sceGuClearColor(fixedcol);
-  		for (uint32 c = 0; c < IPPU.Clip [1].Count [5]; c++) {
-  			//char st[64];sprintf(st,"l %d r %d",IPPU.Clip [1].Left [c][5],IPPU.Clip [1].Right [c][5]);
+  		for (uint32 c = 0; c < IPPU.ClipPSP [1].Count [5]; c++) {
+  			//char st[64];sprintf(st,"l %d r %d",IPPU.ClipPSP [1].Left [c][5],IPPU.ClipPSP [1].Right [c][5]);
   			//info(32,15+c,st);
-  			if (IPPU.Clip [1].Right [c][5] > IPPU.Clip [1].Left [c][5]){
+  			if (IPPU.ClipPSP [1].Right [c][5] > IPPU.ClipPSP [1].Left [c][5]){
 			 		//current rendering area
-	    		sceGuScissor(IPPU.Clip [1].Left [c][5],starty,(IPPU.Clip [1].Right [c][5]/*-IPPU.Clip [1].Left [c][5]*/)+1,endy/*-starty*/+1);
+	    		sceGuScissor(IPPU.ClipPSP [1].Left [c][5],starty,(IPPU.ClipPSP [1].Right [c][5]/*-IPPU.ClipPSP [1].Left [c][5]*/)+1,endy/*-starty*/+1);
      			sceGuClear(GU_COLOR_BUFFER_BIT);
      		}
      	}
@@ -1650,7 +1650,7 @@ info(32,2,"nothing on subscreen");
 	  	  
 	  //handle main screen colour window
 	  
-		if (IPPU.Clip [0].Count[5]) {
+		if (IPPU.ClipPSP [0].Count[5]) {
 			// Colour window enabled on mainscreen
 			int col=(((IPPU.ScreenColors [0])&31)<<3)|(((IPPU.ScreenColors [0]>>5)&31)<<11)|(((IPPU.ScreenColors [0]>>10)&31)<<19);			
 info(32,3,"color win main   ");
@@ -1667,10 +1667,10 @@ info(32,3,"color win main   ");
 				if (fixedcol==IPPU.ScreenColors [0]) col^=1<<19;
 			} 
 			sceGuClearColor(col);
-  		for (uint32 c = 0; c < IPPU.Clip [0].Count [5]; c++) {
-  			if (IPPU.Clip [0].Right [c][5] > IPPU.Clip [0].Left [c][5]){
+  		for (uint32 c = 0; c < IPPU.ClipPSP [0].Count [5]; c++) {
+  			if (IPPU.ClipPSP [0].Right [c][5] > IPPU.ClipPSP [0].Left [c][5]){
 		  		//current rendering area
-	     		sceGuScissor(IPPU.Clip [0].Left [c][5],starty,(IPPU.Clip [0].Right [c][5]/*-IPPU.Clip [0].Left [c][5]*/)+1,endy/*-starty*/+1);
+	     		sceGuScissor(IPPU.ClipPSP [0].Left [c][5],starty,(IPPU.ClipPSP [0].Right [c][5]/*-IPPU.ClipPSP [0].Left [c][5]*/)+1,endy/*-starty*/+1);
      			sceGuClear(GU_COLOR_BUFFER_BIT);
      		}
      	}
@@ -1707,10 +1707,10 @@ info(32,3,"color win main   ");
 			sceGuClear(GU_DEPTH_BUFFER_BIT);
 			// and 1 to updatable area
 			sceGuClearDepth(1);			
-  		for (uint32 c = 0; c < IPPU.Clip [0].Count [5]; c++) {
-  			if (IPPU.Clip [0].Right [c][5] > IPPU.Clip [0].Left [c][5]){
+  		for (uint32 c = 0; c < IPPU.ClipPSP [0].Count [5]; c++) {
+  			if (IPPU.ClipPSP [0].Right [c][5] > IPPU.ClipPSP [0].Left [c][5]){
 		  		//current rendering area
-	     		sceGuScissor(IPPU.Clip [0].Left [c][5],starty,(IPPU.Clip [0].Right [c][5]/*-IPPU.Clip [0].Left [c][5]*/)+1,endy/*-starty*/+1);
+	     		sceGuScissor(IPPU.ClipPSP [0].Left [c][5],starty,(IPPU.ClipPSP [0].Right [c][5]/*-IPPU.ClipPSP [0].Left [c][5]*/)+1,endy/*-starty*/+1);
      			sceGuClear(GU_DEPTH_BUFFER_BIT);
      		}
      	}
@@ -1744,7 +1744,7 @@ info(32,3,"no color win main");
 		sceGuDisable(GU_ALPHA_TEST);
 	  
 	  int zmin;
-		if ((!IPPU.Clip [0].Count[5])&&SUB_OR_ADD(5)){
+		if ((!IPPU.ClipPSP [0].Count[5])&&SUB_OR_ADD(5)){
 			//no colour window on mainscreen
 			//and sub_or_add back colour as well
 			//so no need to filter subscreen, the whole will be blended
@@ -1787,7 +1787,7 @@ info(32,5,"sub not added to back");
 		sceGuDepthMask(GU_TRUE);				
 		// now we'll add subscreen/fixedcolour
 		
-		if ((!IPPU.Clip [0].Count[5])&&SUB_OR_ADD(5)){
+		if ((!IPPU.ClipPSP [0].Count[5])&&SUB_OR_ADD(5)){
 			//no colour window on mainscreen
 			//and sub_or_add back colour as well
 			//so no need to filter subscreen, the whole will be blended
@@ -1848,12 +1848,12 @@ info(32,5,"sub not added to back");
 			
 		} else {
 			
-			if (IPPU.Clip [1].Count [5]) {
+			if (IPPU.ClipPSP [1].Count [5]) {
 				//col win sub, so not apply blending everywhere
-  				for (uint32 c = 0; c < IPPU.Clip [1].Count [5]; c++) {
-  					if (IPPU.Clip [1].Right [c][5] > IPPU.Clip [1].Left [c][5]){
+  				for (uint32 c = 0; c < IPPU.ClipPSP [1].Count [5]; c++) {
+  					if (IPPU.ClipPSP [1].Right [c][5] > IPPU.ClipPSP [1].Left [c][5]){
 			 				//current rendering area
-	    				sceGuScissor(IPPU.Clip [1].Left [c][5],starty,(IPPU.Clip [1].Right [c][5]/*-IPPU.Clip [1].Left [c][5]*/)+1,endy/*-starty*/+1);
+	    				sceGuScissor(IPPU.ClipPSP [1].Left [c][5],starty,(IPPU.ClipPSP [1].Right [c][5]/*-IPPU.ClipPSP [1].Left [c][5]*/)+1,endy/*-starty*/+1);
      					sceGuDrawArray(GU_SPRITES,GU_TEXTURE_16BIT|GU_VERTEX_16BIT|GU_TRANSFORM_2D,2*4,0,_vertices);
      				}
      			}
@@ -1903,10 +1903,10 @@ info(32,5,"sub not added to back");
 	  								  		  		  	
 	  	//setup back colors
 	  	sceGuClearColor((((IPPU.ScreenColors [0]>>0)&31)<<3)|(((IPPU.ScreenColors [0]>>5)&31)<<11)|(((IPPU.ScreenColors [0]>>10)&31)<<19));	  	
-	  	if (IPPU.Clip [0].Count[5]) {
-	  		for (uint32 c = 0; c < IPPU.Clip [0].Count [5]; c++) {
-	  			if (IPPU.Clip [0].Right [c][5] > IPPU.Clip [0].Left [c][5]){
-		     		sceGuScissor(IPPU.Clip [0].Left [c][5],starty,(IPPU.Clip [0].Right [c][5]/*-IPPU.Clip [0].Left [c][5]*/)+1,endy/*-starty*/+1);
+	  	if (IPPU.ClipPSP [0].Count[5]) {
+	  		for (uint32 c = 0; c < IPPU.ClipPSP [0].Count [5]; c++) {
+	  			if (IPPU.ClipPSP [0].Right [c][5] > IPPU.ClipPSP [0].Left [c][5]){
+		     		sceGuScissor(IPPU.ClipPSP [0].Left [c][5],starty,(IPPU.ClipPSP [0].Right [c][5]/*-IPPU.ClipPSP [0].Left [c][5]*/)+1,endy/*-starty*/+1);
 	     			sceGuClear(GU_COLOR_BUFFER_BIT);	     			
 	     		}
 	     	}

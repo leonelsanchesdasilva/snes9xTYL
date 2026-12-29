@@ -236,6 +236,8 @@ typedef enum
 
 START_EXTERN_C
 
+extern struct Watch watches[16];
+void S9xUpdateCheatsInMemory (void);
 void S9xApplyCheat (uint32);
 void S9xApplyCheats (void);
 void S9xRemoveCheat (uint32);

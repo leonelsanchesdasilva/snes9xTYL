@@ -55,6 +55,7 @@
 #include "memmap.h"
 #include "snes9x.h"
 #include "65c816.h"
+#include "dma.h"
 #include "ppu.h"
 #include "cpuexec.h"
 #include "display.h"
