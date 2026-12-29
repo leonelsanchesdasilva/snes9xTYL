@@ -301,8 +301,8 @@ Identified from open issues at [snes9xgit/snes9x](https://github.com/snes9xgit/s
 - [ ] **#640** ([upstream#640](https://github.com/snes9xgit/snes9x/issues/640)): Satellaview (BS-X) games crash/glitch when loading a savestate.
 - [ ] **#455** ([upstream#455](https://github.com/snes9xgit/snes9x/issues/455)): *Dezaemon BSX* — loading savestates resets the game.
 - [ ] **#411** ([upstream#411](https://github.com/snes9xgit/snes9x/issues/411)): Save state continuity problems across save/load/save cycles (`src/snapshot.cpp`).
-- [x] **#218** ([upstream#218](https://github.com/snes9xgit/snes9x/issues/218)): Option to ignore `.bps` patch checksum (`Settings.IgnorePatchChecksum` already implemented in `src/memmap.cpp`).
-- [x] **Hardening (`xyproto/zsnes` #62, #64)**: Bound interleaved ROM block tables in `S9xDeinterleaveType1`/`Type2` (`src/memmap.cpp`) and null-terminate truncated ZIP filenames in `src/loadzip.cpp`.
+- [x] **#218** ([upstream#218](https://github.com/snes9xgit/snes9x/issues/218)): Option to ignore `.bps` patch checksum (`Settings.IgnorePatchChecksum` in `src/memmap.cpp`, wired to `PATCH_IGNORE_CHECKSUM` PSP menu toggle in `src/psp/menu.c`, `src/psp/psp_utils.c`, and `src/psp/psp.h`).
+- [x] **PSP Cheats & Hardening (`xyproto/zsnes` #62, #64)**: Enable `S9xCheatsEnable()` in `init_snes_rom()` (`src/psp/psp.cpp`) and `psp_cheat_add`/`psp_cheat_enable` (`src/psp/psp_port_stubs.cpp`); bound interleaved ROM block tables in `S9xDeinterleaveType1`/`Type2` (`src/memmap.cpp`) and null-terminate truncated ZIP filenames in `src/loadzip.cpp`.
 ---
 
 ## Legacy PSP Dev Notes & Todo (from `snes.txt`)
