@@ -38,6 +38,7 @@ static int unzFindExtension(unzFile &file, const char *ext, bool restart = TRUE,
         char	name[132];
 
         unzGetCurrentFileInfo(file, &info, name, 128, NULL, 0, NULL, 0);
+        name[127] = '\0';
         len = strlen(name);
 
         if (len >= l + e && strcasecmp(name + len - l, ext) == 0 && unzOpenCurrentFile(file) == UNZ_OK)

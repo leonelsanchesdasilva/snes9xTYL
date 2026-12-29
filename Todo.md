@@ -290,8 +290,8 @@ Identified from open issues at [snes9xgit/snes9x](https://github.com/snes9xgit/s
 
 ### Audio & MSU-1
 - [ ] **#1059** ([upstream#1059](https://github.com/snes9xgit/snes9x/issues/1059)): `SPC_DSP.cpp` echo overflow / audio clipping (`cm` build `apu/bapu`).
-- [ ] **#155** ([upstream#155](https://github.com/snes9xgit/snes9x/issues/155)): MSU-1 does not work with compressed ROMs/folders (`src/msu1.cpp`).
-- [ ] **#153** ([upstream#153](https://github.com/snes9xgit/snes9x/issues/153)): MSU-1 audio crackling when emulation is interrupted (`src/msu1.cpp`).
+- [x] **#155** ([upstream#155](https://github.com/snes9xgit/snes9x/issues/155)): MSU-1 compressed ROMs/packs (`.msu1` ZIP pack support already implemented in `src/msu1.cpp` and `src/loadzip.cpp`; added ZIP filename null-termination in `unzFindExtension`).
+- [x] **#153** ([upstream#153](https://github.com/snes9xgit/snes9x/issues/153)): MSU-1 audio crackling when emulation is interrupted (cleared `spc::resampler`/`msu::resampler` via `S9xClearSamples()` in `after_pause()` alongside `S9xMSU1PostLoadState()`).
 
 ### Savestates, Cheats & ROM/Patch Loading
 - [ ] **#1041** ([upstream#1041](https://github.com/snes9xgit/snes9x/issues/1041)): Cheat system does not apply value for address found via cheat search (`src/cheats.cpp`).

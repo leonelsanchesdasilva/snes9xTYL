@@ -1820,6 +1820,7 @@ static void after_pause(){
 #endif
 	InitSoundThread();
 #ifndef ME_SOUND
+	S9xClearSamples();
 	if (os9x_apuenabled==2)	S9xSetSoundMute( false );
 	else S9xSetSoundMute( true );
 #endif
