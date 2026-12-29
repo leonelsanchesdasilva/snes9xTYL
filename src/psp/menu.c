@@ -597,9 +597,10 @@ typedef struct {
 
 
 int os9x_ignore_fixcol,os9x_ignore_winclip,os9x_ignore_addsub,os9x_ignore_palwrite,
-	os9x_gfx_fastmode7,os9x_fix_hires,os9x_apufix,os9x_old_accel;
+	os9x_gfx_fastmode7,os9x_fix_hires,os9x_apufix,os9x_old_accel,os9x_ignore_patch_checksum;
 extern int os9x_SFX_overclock;
-#define DEBUGMENU_ITEMS 20
+extern void psp_set_ignore_patch_checksum(int on);
+#define DEBUGMENU_ITEMS 21
 
 menu_time_t os9xpsp_debugmenu[DEBUGMENU_ITEMS]={
 	{"Show rendering passes : ", HELP_SHOWPASS, NULL, &os9x_showpass, 2, {0, 1}, 0, {"Off", "On"}},
@@ -621,7 +622,8 @@ menu_time_t os9xpsp_debugmenu[DEBUGMENU_ITEMS]={
 	{"BG1 : ", HELP_BG1, NULL, &os9x_BG1, 2, {0, 1}, 0, {"Off", "On"}},
 	{"BG2 : ", HELP_BG2, NULL, &os9x_BG2, 2, {0, 1}, 0, {"Off", "On"}},
 	{"BG3 : ", HELP_BG3, NULL, &os9x_BG3, 2, {0, 1}, 0, {"Off", "On"}},
-	{"SFX Overclock : ",-1,NULL,&os9x_SFX_overclock,10,{10,20,30,40,50,60,70,80,90,100},9,{"10","20","30","40","50","60","70","80","90","100"}}
+	{"SFX Overclock : ",-1,NULL,&os9x_SFX_overclock,10,{10,20,30,40,50,60,70,80,90,100},9,{"10","20","30","40","50","60","70","80","90","100"}},
+	{"Ignore .bps/.ups Checksum : ", -1, NULL, &os9x_ignore_patch_checksum, 2, {0, 1}, 0, {"Off", "On"}}
 };
 
 
@@ -646,6 +648,7 @@ static int show_debugmenu(char *mode) {
 	os9x_apufix=(os9x_hack&APU_FIX?1:0);
 	os9x_fix_hires=(os9x_hack&HIRES_FIX?1:0);
 	os9x_old_accel=(os9x_hack&OLD_PSP_ACCEL?1:0);
+	os9x_ignore_patch_checksum=(os9x_hack&PATCH_IGNORE_CHECKSUM?1:0);
 
 	//init menu indexes
 
@@ -819,6 +822,8 @@ static int show_debugmenu(char *mode) {
 	os9x_hack|=(os9x_apufix?APU_FIX:0);
 	os9x_hack|=(os9x_fix_hires?HIRES_FIX:0);
 	os9x_hack|=(os9x_old_accel?OLD_PSP_ACCEL:0);
+	os9x_hack|=(os9x_ignore_patch_checksum?PATCH_IGNORE_CHECKSUM:0);
+	psp_set_ignore_patch_checksum(os9x_ignore_patch_checksum);
 	return retval;
 }
 

@@ -42,6 +42,7 @@ extern int os9x_apu_ratio;
 #define HIRES_FIX							 (1<<6)
 #define PPU_SIMPLE_PALWRITE				     (1<<6)
 #define OLD_PSP_ACCEL                        (1<<7)
+#define PATCH_IGNORE_CHECKSUM                (1<<8)
 extern int os9x_hack;
 
 #ifdef ME_SOUND

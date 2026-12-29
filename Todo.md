@@ -297,7 +297,7 @@ Identified from open issues at [snes9xgit/snes9x](https://github.com/snes9xgit/s
 - [ ] **#1041** ([upstream#1041](https://github.com/snes9xgit/snes9x/issues/1041)): Cheat system does not apply value for address found via cheat search (`src/cheats.cpp`).
 - [ ] **#920** ([upstream#920](https://github.com/snes9xgit/snes9x/issues/920)): Game Genie cheat code regressions on some titles (`src/cheats2.cpp`).
 - [x] **#714** ([upstream#714](https://github.com/snes9xgit/snes9x/issues/714)): Support 256 KB SRAM (`src/memmap.cpp` / `src/memmap.h` already allocate `SRAM_SIZE = 0x80000` = 512 KB).
-- [ ] **#696** ([upstream#696](https://github.com/snes9xgit/snes9x/issues/696)): Music stops playing after loading an earlier savestate (*Prince of Persia*, etc.).
+- [x] **#696** ([upstream#696](https://github.com/snes9xgit/snes9x/issues/696)): Music stops playing after loading an earlier savestate (`resampler->clear()` added to `S9xAPULoadState` in `src/apu/apu.cpp`).
 - [ ] **#640** ([upstream#640](https://github.com/snes9xgit/snes9x/issues/640)): Satellaview (BS-X) games crash/glitch when loading a savestate.
 - [ ] **#455** ([upstream#455](https://github.com/snes9xgit/snes9x/issues/455)): *Dezaemon BSX* — loading savestates resets the game.
 - [ ] **#411** ([upstream#411](https://github.com/snes9xgit/snes9x/issues/411)): Save state continuity problems across save/load/save cycles (`src/snapshot.cpp`).

@@ -82,6 +82,7 @@ void psp_cheat_get(int idx, char *name, int name_len, unsigned int *addr, unsign
 
 int psp_cheat_add(const char *name, const char *code)
 {
+    S9xCheatsEnable();
     int idx = S9xAddCheatGroup(name ? name : "cht", code ? code : "");
     if (idx >= 0)
     {
@@ -93,6 +94,7 @@ int psp_cheat_add(const char *name, const char *code)
 
 void psp_cheat_enable(int idx)
 {
+    S9xCheatsEnable();
     if (idx >= 0 && idx < (int)Cheat.group.size())
         S9xEnableCheatGroup((uint32_t)idx);
 }
@@ -112,5 +114,10 @@ void psp_cheat_delete(int idx)
 void psp_cheat_delete_all(void)
 {
     S9xDeleteCheats();
+}
+
+void psp_set_ignore_patch_checksum(int on)
+{
+    Settings.IgnorePatchChecksum = on ? TRUE : FALSE;
 }
 }

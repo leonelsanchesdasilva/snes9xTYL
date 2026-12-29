@@ -3539,8 +3539,10 @@ static int init_snes_rom() {
   Settings.Transparency = 1;
   Settings.SupportHiRes = false;
 
-  Settings.AutoSaveDelay = 1;
-  Settings.ApplyCheats = true;
+	Settings.AutoSaveDelay = 1;
+	Settings.ApplyCheats = true;
+	S9xCheatsEnable();
+	Settings.IgnorePatchChecksum = (os9x_hack & PATCH_IGNORE_CHECKSUM) ? TRUE : FALSE;
 
   os9x_TurboMode = 0;
   Settings.TurboSkipFrames = 20;
