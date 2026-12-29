@@ -298,7 +298,7 @@ Identified from open issues at [snes9xgit/snes9x](https://github.com/snes9xgit/s
 - [ ] **#920** ([upstream#920](https://github.com/snes9xgit/snes9x/issues/920)): Game Genie cheat code regressions on some titles (`src/cheats2.cpp`).
 - [x] **#714** ([upstream#714](https://github.com/snes9xgit/snes9x/issues/714)): Support 256 KB SRAM (`src/memmap.cpp` / `src/memmap.h` already allocate `SRAM_SIZE = 0x80000` = 512 KB).
 - [x] **#696** ([upstream#696](https://github.com/snes9xgit/snes9x/issues/696)): Music stops playing after loading an earlier savestate (`resampler->clear()` added to `S9xAPULoadState` in `src/apu/apu.cpp`).
-- [ ] **#640** ([upstream#640](https://github.com/snes9xgit/snes9x/issues/640)): Satellaview (BS-X) games crash/glitch when loading a savestate.
+- [ ] **#640** ([upstream#640](https://github.com/snes9xgit/snes9x/issues/640)): Satellaview (BS-X) games crash/glitch when loading a savestate (added `S9xSetPCBase` re-resolution after `S9xBSXPostLoadState()` in `src/snapshot.cpp`; flash/stream state still not frozen).
 - [ ] **#455** ([upstream#455](https://github.com/snes9xgit/snes9x/issues/455)): *Dezaemon BSX* — loading savestates resets the game.
 - [ ] **#411** ([upstream#411](https://github.com/snes9xgit/snes9x/issues/411)): Save state continuity problems across save/load/save cycles (`src/snapshot.cpp`).
 - [x] **#218** ([upstream#218](https://github.com/snes9xgit/snes9x/issues/218)): Option to ignore `.bps` patch checksum (`Settings.IgnorePatchChecksum` in `src/memmap.cpp`, wired to `PATCH_IGNORE_CHECKSUM` PSP menu toggle in `src/psp/menu.c`, `src/psp/psp_utils.c`, and `src/psp/psp.h`).

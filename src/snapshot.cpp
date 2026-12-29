@@ -1757,6 +1757,9 @@ int S9xUnfreezeFromStream (STREAM stream)
 		if (local_msu1_data)
 			S9xMSU1PostLoadState();
 
+		// Re-resolve PCBase after chip/BS-X post-load handlers remap Memory.Map.
+		S9xSetPCBase(Registers.PBPC);
+
 		if (local_movie_data)
 		{
 			// restore last displayed pad_read status
