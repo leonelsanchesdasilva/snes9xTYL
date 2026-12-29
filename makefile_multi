@@ -23,9 +23,7 @@ ifndef ME_ACTIVE
 USE_USER_LIBS = 1
 endif
 
-ifndef FAT_SUPPORT
 BUILD_PRX = 1
-endif
 
 PSP_FW_VERSION = 371
 

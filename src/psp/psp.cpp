@@ -155,9 +155,9 @@ PSP_MAIN_THREAD_STACK_SIZE_KB(256); /* smaller stack for kernel thread */
 //28000x
 //PSP_HEAP_SIZE_MAX();
 #ifdef FAT_SUPPORT
-PSP_HEAP_SIZE_KB(-256);
+PSP_HEAP_SIZE_KB(-2048);
 #else
-PSP_HEAP_SIZE_KB(12000);
+PSP_HEAP_SIZE_KB(8192);
 #endif
 
 #ifdef PROFILE
@@ -2671,6 +2671,16 @@ int main(int argc,char **argv) {
             0x9,
             2*256 * 1024, // stack size (256KB is regular default)
             PSP_THREAD_ATTR_USER|PSP_THREAD_ATTR_VFPU, NULL);
+	if (g_mainthread < 0) {
+		g_mainthread = sceKernelCreateThread("User Mode Thread", user_main,
+				0x9,
+				256 * 1024,
+				PSP_THREAD_ATTR_USER|PSP_THREAD_ATTR_VFPU, NULL);
+	}
+	if (g_mainthread < 0) {
+		ErrorExit("Main thread failed");
+		return 0;
+	}
 
   // start user thread, then wait for it to do everything else
   sceKernelStartThread(g_mainthread, 0, NULL);
