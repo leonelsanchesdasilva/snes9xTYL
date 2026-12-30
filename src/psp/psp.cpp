@@ -415,10 +415,10 @@ static void write_boot_stage(const char *stage)
 {
 	char tmp_str[256];
 	snprintf(tmp_str, sizeof(tmp_str), "%s/boot_stage.txt", LaunchDir);
-	FILE *f = fopen(tmp_str, "wb");
-	if (f) {
-		fwrite(stage, 1, strlen(stage), f);
-		fclose(f);
+	SceUID fd = sceIoOpen(tmp_str, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
+	if (fd >= 0) {
+		sceIoWrite(fd, stage, strlen(stage));
+		sceIoClose(fd);
 	}
 	g_boot_stage_active = true;
 }
@@ -426,9 +426,7 @@ static void clear_boot_stage(void)
 {
 	if (!g_boot_stage_active) return;
 	g_boot_stage_active = false;
-	char tmp_str[256];
-	snprintf(tmp_str, sizeof(tmp_str), "%s/boot_stage.txt", LaunchDir);
-	remove(tmp_str);
+	write_boot_stage("Frame1Done");
 }
 
 static void ErrorExit(const char *msg)
@@ -2581,7 +2579,7 @@ static int CallbackThread(SceSize args, void *argp)
 static int SetupCallbacks(void)
 {
     int thid = 0;
-    thid = sceKernelCreateThread("update_thread", CallbackThread, 0x7, 0xFA0, 0, 0);
+    thid = sceKernelCreateThread("update_thread", CallbackThread, 0x11, 0xFA0, 0, 0);
     if (thid >= 0)
 	sceKernelStartThread(thid, 0, 0);
     return thid;
