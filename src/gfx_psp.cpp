@@ -1538,7 +1538,7 @@ void pspRenderScreen (uint8 *Screen, bool8 sub, uint8 D, uint8 drawmode)
 extern "C" void psp_log_boot_stage(const char *stage);
 void pspS9xUpdateScreen (){
 	static bool logged_psp = false;
-	if (!logged_psp) { logged_psp = true; psp_log_boot_stage("Psp_Entry\n"); }
+	if (!logged_psp) psp_log_boot_stage("Psp_Entry\n");
   int i;  
   
   render_timestamp++;
@@ -1594,6 +1594,7 @@ info(32,0,"transp");
 	  else _fixaddsub=0;	  	  
 	  
 		if (_2passblending||_fixaddsub) rendering_beware_fix16=1;
+		if (!logged_psp) psp_log_boot_stage("Psp_Transp_Init\n");
 		//start a new rendering pass
 		initRendering();
 				
@@ -1888,6 +1889,7 @@ info(32,5,"sub not added to back");
 		pspRenderScreen (GPUPack.GFX.Screen, false,SUB_SCREEN_DEPTH,2);						
 
 		endRendering();	  
+		if (!logged_psp) { logged_psp = true; psp_log_boot_stage("Psp_Transp_Done\n"); }
 	} else {
 		info(32,0,"notransp");
 	  		
@@ -1897,6 +1899,7 @@ info(32,5,"sub not added to back");
 	  
 	  if (!PPUPack.PPU.ForcedBlanking) {	  		  	
 	  	
+		if (!logged_psp) psp_log_boot_stage("Psp_NoTransp_Init\n");
 		rendering_beware_fix16=0;	  	
 		initRendering();
 
@@ -1922,13 +1925,16 @@ info(32,5,"sub not added to back");
 		   	sceGuClear(GU_COLOR_BUFFER_BIT|GU_DEPTH_BUFFER_BIT);
 		  }
 		  
+		  if (!logged_psp) psp_log_boot_stage("Psp_NoTransp_Render\n");
 		  if (os9x_easy) {		  			  			  			  			  	
 		  	pspRenderScreen (GPUPack.GFX.Screen, true, SUB_SCREEN_DEPTH,0);		  	
 		  	pspRenderScreen (GPUPack.GFX.Screen, false, MAIN_SCREEN_DEPTH,0);
 		  } else	{		  	
 		  	pspRenderScreen (GPUPack.GFX.Screen, false, SUB_SCREEN_DEPTH,0);
 		  }		  		  	  			  
+		  if (!logged_psp) psp_log_boot_stage("Psp_NoTransp_End\n");
 		  endRendering();
+		  if (!logged_psp) { logged_psp = true; psp_log_boot_stage("Psp_NoTransp_Done\n"); }
 		}
 	}	
 	
