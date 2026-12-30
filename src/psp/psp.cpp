@@ -3558,8 +3558,19 @@ static int init_snes_rom() {
   Settings.TurboSkipFrames = 20;
   Settings.AutoMaxSkipFrames = 10;
 
+  Settings.SuperFXClockMultiplier = os9x_SFX_overclock;
+  Settings.OverclockMode = 0;
+  Settings.SeparateEchoBuffer = false;
+  Settings.DisableGameSpecificHacks = false;
+  Settings.BlockInvalidVRAMAccessMaster = true;
+  Settings.HDMATimingHack = 100;
+  Settings.MaxSpriteTilesPerLine = 34;
+  Settings.DisableGSUCycleMode = false;
+  Settings.InterpolationMethod = 2;
+  Settings.SoundInputRate = 32040;
+
   Settings.ForcedPause = 0;
-  Settings.StopEmulation = TRUE;
+  Settings.StopEmulation = FALSE;
   Settings.Paused = FALSE;
   Settings.HBlankStart = (256 * Settings.H_Max) / SNES_HCOUNTER_MAX;
   
