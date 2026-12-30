@@ -20,12 +20,35 @@ void S9xLegacyResetAPU (void)
 
 uint8 S9xLegacyAPUReadPort (int port)
 {
-    return IAPU.RAM[0xf4 + (port & 3)];
+#ifdef SPC700_SHUTDOWN
+    (IAPU_APUExecuting) = Settings.APUEnabled;
+    (IAPU.WaitCounter)++;
+#endif
+    if (Settings.APUEnabled)
+    {
+        APU_EXECUTE2 ();
+        return ((Uncache_APU_OutPorts) [port & 3]);
+    }
+    return (0);
 }
 
 void S9xLegacyAPUWritePort (int port, uint8 byte)
 {
-    APUPack.APU.OutPorts[port & 3] = byte;
+    int apu_ram_write_pos;
+    APU_EXECUTE2 ();
+#ifdef ME_SOUND
+    apu_ram_write_pos = apu_ram_write_cpt2_main++;
+    apu_ram_write_log[(apu_ram_write_pos) & 0xFFFF] = ((port & 3) << 8) | byte;
+    (apu_ram_write_cpt2) = apu_ram_write_cpt2_main;
+#else
+    apu_ram_write_pos = apu_ram_write_cpt2;
+    apu_ram_write_log[(apu_ram_write_pos) & 0xFFFF] = ((port & 3) << 8) | byte;
+    (apu_ram_write_cpt2) = apu_ram_write_pos + 1;
+#endif
+#ifdef SPC700_SHUTDOWN
+    (IAPU_APUExecuting) = Settings.APUEnabled;
+    (IAPU.WaitCounter)++;
+#endif
 }
 
 void S9xLegacyAPUExecute (void)
