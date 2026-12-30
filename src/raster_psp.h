@@ -1,0 +1,59 @@
+/*
+ * Raster splits for the PSP GU renderer.
+ *
+ * Starting a GE pass is expensive, so register changes that only alter where
+ * or with which constant colour lines are drawn do not flush the pending
+ * lines. They close a segment instead, and all segments up to the next real
+ * flush are drawn from one display list.
+ *
+ * Writes to $2123-$2132 are additionally queued and applied when the next line
+ * is rendered. Only the value in force at that point is visible, so a register
+ * that is changed and restored within a line causes neither flush nor split.
+ */
+#ifndef _RASTER_PSP_H_
+#define _RASTER_PSP_H_
+
+struct RasterSegment
+{
+	int		StartY, EndY;			// inclusive
+	uint16	Backdrop;				// colour 0
+	uint16	Fixed;					// $2132 colour, after brightness
+	int		Clip;					// index into RasterClips
+};
+
+extern struct RasterSegment	RasterSegments[];
+extern struct ClipDataPSP	RasterClips[][2];
+extern int					RasterSegmentCount;
+
+// Closes the segment that ends at the last rendered line, using the current
+// register state. Call before changing that state.
+void S9xRasterSplit (void);
+
+// Forgets all segments; the next one starts at IPPU.CurrentLine.
+void S9xRasterRestart (void);
+
+// Queues a write to $2123-$2132.
+void S9xRasterQueue (uint8 Byte, uint16 Address);
+
+// Applies queued writes, flushing or splitting first if a value changed.
+void S9xRasterCommitQueue (void);
+
+// Drops queued writes, for when the PPU state is being replaced.
+void S9xRasterDiscardQueue (void);
+
+extern uint32	RasterQueueMask;
+
+static inline void S9xRasterCommit (void)
+{
+	if (RasterQueueMask)
+		S9xRasterCommitQueue();
+}
+
+// First segment at or after "from" whose layer clip differs from that of
+// "from". Layer 5 is the colour window.
+int S9xRasterClipRun (int from, int sub, int layer);
+
+// Whether two segments have the same clip for a layer.
+bool8 S9xRasterSameClip (int a, int b, int sub, int layer);
+
+#endif

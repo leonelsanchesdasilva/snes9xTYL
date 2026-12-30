@@ -23,7 +23,7 @@ void S9xComputeClipWindows (void);
 extern int os9x_fastsprite;
 extern uint32 odd_high[4][16], odd_low[4][16], even_high[4][16], even_low[4][16];
 extern void pspS9xUpdateScreen (void);
-extern void pspS9xUpdateScreenFix (void);
+extern void pspS9xBlankScreen (void);
 extern "C" void psp_log_boot_stage(const char *stage);
 extern "C" void pgFillAllvram(unsigned long color);
 #include "psp/prof.h"
@@ -247,6 +247,10 @@ void S9xStartScreenRefresh (void)
 		IPPU.PreviousLine = IPPU.CurrentLine = 0;
 
 	#ifdef __PSP__
+		S9xRasterRestart();
+	#endif
+
+	#ifdef __PSP__
 		// The GU renderer has its own depth buffer in VRAM.
 		if (os9x_softrendering < 2)
 	#endif
@@ -342,6 +346,10 @@ void S9xEndScreenRefresh (void)
 
 void RenderLine (uint8 C)
 {
+#ifdef __PSP__
+	S9xRasterCommit();
+#endif
+
 	if (IPPU.RenderThisFrame)
 	{
 		LineData[C].BG[0].VOffset = PPU.BG[0].VOffset + 1;
@@ -599,51 +607,50 @@ void S9xSetupOBJ (void)
 }
 #endif
 
-void S9xUpdateScreen (void)
-{
 #ifdef __PSP__
-	if (os9x_softrendering < 2)
-	{
-		if (IPPU.OBJChanged || IPPU.InterlaceOBJ)
-			SetupOBJ();
-		PPU.RangeTimeOver |= GFX.OBJLines[GFX.EndY].RTOFlags;
-	}
-#else
-	if (IPPU.OBJChanged || IPPU.InterlaceOBJ)
-		SetupOBJ();
+// Each pass has a fixed cost, so a game that forces a flush on nearly every
+// line (palette or mosaic HDMA) would stall. After this many passes in a frame,
+// wait for a minimum number of lines; those use the later register values.
+#define GU_FREE_PASSES	24
+#define GU_MIN_LINES	8
 
-	// XXX: Check ForceBlank? Or anything else?
-	PPU.RangeTimeOver |= GFX.OBJLines[GFX.EndY].RTOFlags;
-#endif
+static void UpdateScreenGU (void)
+{
+	static int	passes = 0;
+	int			lines = IPPU.CurrentLine - IPPU.PreviousLine;
+
+	if (IPPU.PreviousLine == 0)
+		passes = 0;
 
 	GFX.StartY = IPPU.PreviousLine;
 	if ((GFX.EndY = IPPU.CurrentLine - 1) >= PPU.ScreenHeight)
 		GFX.EndY = PPU.ScreenHeight - 1;
 
-	if (!PPU.ForcedBlanking)
+	if (GFX.StartY <= GFX.EndY)
 	{
-		// If force blank, may as well completely skip all this. We only did
-		// the OBJ because (AFAWK) the RTO flags are updated even during force-blank.
+		GPUPack.GFX.StartY = GFX.StartY;
+		GPUPack.GFX.EndY = GFX.EndY;
 
-		if (PPU.RecomputeClipWindows)
+		if (PPU.ForcedBlanking)
 		{
-			S9xComputeClipWindows();
-			PPU.RecomputeClipWindows = FALSE;
+			ProfScope prof(PROF_GU);
+			g_prof_gu_calls++;
+			pspS9xBlankScreen();
 		}
-
-#ifdef __PSP__
-		if (os9x_softrendering >= 2)
+		else
 		{
-			if (IPPU.CurrentLine < PPU.ScreenHeight && (GFX.EndY - GFX.StartY + 1) < 32)
+			S9xRasterSplit();
+
+			if (passes >= GU_FREE_PASSES && lines < GU_MIN_LINES && IPPU.CurrentLine < PPU.ScreenHeight)
 				return;
+			passes++;
+
 			if (IPPU.OBJChanged || IPPU.InterlaceOBJ)
 			{
 				S9xSetupOBJ();
 				IPPU.OBJChanged = FALSE;
 			}
-			GPUPack.GFX.StartY = GFX.StartY;
-			GPUPack.GFX.EndY = GFX.EndY;
-			GPUPack.GFX.FixedColour = GFX.FixedColour;
+
 			GPUPack.GFX.r2131 = Memory.FillRAM[0x2131];
 			GPUPack.GFX.r212c = Memory.FillRAM[0x212c];
 			GPUPack.GFX.r212d = Memory.FillRAM[0x212d];
@@ -651,6 +658,7 @@ void S9xUpdateScreen (void)
 			GPUPack.GFX.Pseudo = (Memory.FillRAM[0x2133] & 8) != 0 &&
 				(GPUPack.GFX.r212c & 15) != (GPUPack.GFX.r212d & 15) &&
 				(GPUPack.GFX.r2131 & 0x3f) == 0;
+
 			static bool logged_nonblank = false;
 			if (!logged_nonblank)
 			{
@@ -666,10 +674,44 @@ void S9xUpdateScreen (void)
 				g_prof_gu_calls++;
 				pspS9xUpdateScreen();
 			}
-			IPPU.PreviousLine = IPPU.CurrentLine;
-			return;
 		}
+	}
+
+	IPPU.PreviousLine = IPPU.CurrentLine;
+	S9xRasterRestart();
+}
 #endif
+
+void S9xUpdateScreen (void)
+{
+#ifdef __PSP__
+	if (os9x_softrendering >= 2)
+	{
+		UpdateScreenGU();
+		return;
+	}
+#endif
+
+	if (IPPU.OBJChanged || IPPU.InterlaceOBJ)
+		SetupOBJ();
+
+	// XXX: Check ForceBlank? Or anything else?
+	PPU.RangeTimeOver |= GFX.OBJLines[GFX.EndY].RTOFlags;
+
+	GFX.StartY = IPPU.PreviousLine;
+	if ((GFX.EndY = IPPU.CurrentLine - 1) >= PPU.ScreenHeight)
+		GFX.EndY = PPU.ScreenHeight - 1;
+
+	if (!PPU.ForcedBlanking)
+	{
+		// If force blank, may as well completely skip all this. We only did
+		// the OBJ because (AFAWK) the RTO flags are updated even during force-blank.
+
+		if (PPU.RecomputeClipWindows)
+		{
+			S9xComputeClipWindows();
+			PPU.RecomputeClipWindows = FALSE;
+		}
 
 		if (!IPPU.DoubleWidthPixels && (PPU.BGMode == 5 || PPU.BGMode == 6 || IPPU.PseudoHires))
 		{

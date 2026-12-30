@@ -41,9 +41,12 @@ extern int os9x_softrendering;
 extern void tile_askforreset(s32 address);
 struct ClipDataPSP
 {
-	uint32	Count[6];
-	uint32	Left[6][6];
-	uint32	Right[6][6];
+	// Visible regions of a line, for BG1-4, sprites and the colour window
+	// (main: not clipped to black; sub: colour math enabled).
+	// Count 0: the whole line. Nothing visible: one region with Left > Right.
+	uint16	Count[6];
+	uint16	Left[6][6];
+	uint16	Right[6][6];
 };
 struct ClipDataFix
 {
@@ -289,10 +292,17 @@ extern SnesModel	M2SNES;
 #define MAX_5C78_VERSION	0x03
 #define MAX_5A22_VERSION	0x02
 
+#ifdef __PSP__
+#include "raster_psp.h"
+extern bool8	RasterApplying;	// queued writes were already flushed for
+#else
+#define RasterApplying	FALSE
+#endif
+
 void S9xUpdateScreen (void);
 static inline void FLUSH_REDRAW (void)
 {
-	if (IPPU.PreviousLine != IPPU.CurrentLine)
+	if (IPPU.PreviousLine != IPPU.CurrentLine && !RasterApplying)
 		S9xUpdateScreen();
 }
 
@@ -639,6 +649,12 @@ static inline void REGISTER_2122 (uint8 Byte)
 	{
 		if ((Byte & 0x7f) != (PPU.CGDATA[PPU.CGADD] >> 8) || PPU.CGSavedByte != (uint8) (PPU.CGDATA[PPU.CGADD] & 0xff))
 		{
+		#ifdef __PSP__
+			// Colour 0 is only used for the backdrop.
+			if (PPU.CGADD == 0 && os9x_softrendering >= 2)
+				S9xRasterSplit();
+			else
+		#endif
 			FLUSH_REDRAW();
 			PPU.CGDATA[PPU.CGADD] = (Byte & 0x7f) << 8 | PPU.CGSavedByte;
 			IPPU.ColorsChanged = TRUE;

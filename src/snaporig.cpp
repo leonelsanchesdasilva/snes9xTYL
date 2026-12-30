@@ -287,6 +287,10 @@ static int ReadOrigSnapshot (STREAM snap)
     PPU.CGFLIPRead = OrigPPU.CGFLIPRead;
     PPU.Need16x8Mulitply = OrigPPU.Need16x8Mulitply;
 
+#ifdef __PSP__
+    S9xRasterDiscardQueue ();
+    PPU.RecomputeClipWindows = TRUE;
+#endif
     IPPU.ColorsChanged = TRUE;
     IPPU.OBJChanged = TRUE;
     S9xFixColourBrightness ();

@@ -257,6 +257,18 @@ void S9xSetPPU (uint8 Byte, uint16 Address)
 	else
 	if (Address <= 0x2183)
 	{
+	#ifdef __PSP__
+		if (Address >= 0x2123 && Address <= 0x2132 && !RasterApplying)
+		{
+			if (os9x_softrendering >= 2)
+			{
+				S9xRasterQueue(Byte, Address);
+				return;
+			}
+			S9xRasterCommit();
+		}
+	#endif
+
 		switch (Address)
 		{
 			case 0x2100: // INIDISP
@@ -1761,6 +1773,9 @@ void S9xResetPPUFast (void)
 
 void S9xSoftResetPPU (void)
 {
+#ifdef __PSP__
+	S9xRasterDiscardQueue();
+#endif
 	S9xControlsSoftReset();
 
 	PPU.VMA.High = 0;

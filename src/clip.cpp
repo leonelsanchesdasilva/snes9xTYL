@@ -99,6 +99,46 @@ static inline void StoreWindowRegions (uint8 Mask, struct ClipData *Clip, int n_
 	Clip->Count = ct;
 }
 
+#ifdef __PSP__
+// Stores the regions set in Visible for the GU renderer; see ClipDataPSP.
+static void StoreVisibleRegions (struct ClipDataPSP *Clip, int layer, uint8 Visible, int n_regions, const int16 *windows)
+{
+	const uint8	all = (1 << n_regions) - 1;
+	int			ct = 0;
+
+	for (int c = 0; c < 6; c++)
+		Clip->Left[c][layer] = Clip->Right[c][layer] = 0;
+
+	Visible &= all;
+
+	if (Visible == 0)
+	{
+		Clip->Left[0][layer] = 1;
+		ct = 1;
+	}
+	else
+	if (Visible != all)
+	{
+		for (int j = 0; j < n_regions; j++)
+		{
+			if (!(Visible & (1 << j)))
+				continue;
+
+			if (ct > 0 && Clip->Right[ct - 1][layer] == windows[j])
+				Clip->Right[ct - 1][layer] = windows[j + 1];
+			else
+			{
+				Clip->Left[ct][layer]  = windows[j];
+				Clip->Right[ct][layer] = windows[j + 1];
+				ct++;
+			}
+		}
+	}
+
+	Clip->Count[layer] = ct;
+}
+#endif
+
 void S9xComputeClipWindows (void)
 {
 	int16	windows[6] = { 0, 256, 256, 256, 256, 256 };
@@ -233,19 +273,21 @@ void S9xComputeClipWindows (void)
 	}
 
 #ifdef __PSP__
+	// Main screen layers only exist where colours are not clipped to black, and
+	// subscreen layers only matter where colour math is enabled.
+	const uint8	color_window[2] = { (uint8) ~CW_color, (uint8) ~CW_math };
+
 	for (int sub = 0; sub < 2; sub++)
 	{
-		for (int bg = 0; bg < 6; bg++)
+		for (j = 0; j < 5; j++)
 		{
-			uint32 count = IPPU.Clip[sub][bg].Count;
-			if (count > 6) count = 6;
-			IPPU.ClipPSP[sub].Count[bg] = count;
-			for (uint32 c = 0; c < count; c++)
-			{
-				IPPU.ClipPSP[sub].Left[c][bg] = IPPU.Clip[sub][bg].Left[c];
-				IPPU.ClipPSP[sub].Right[c][bg] = IPPU.Clip[sub][bg].Right[c];
-			}
+			uint8	W = 0;
+			if (!Settings.DisableGraphicWindows && (Memory.FillRAM[sub + 0x212e] & (1 << j)))
+				W = CalcWindowMask(j, W1, W2);
+			StoreVisibleRegions(&IPPU.ClipPSP[sub], j, ~W & color_window[sub], n_regions, windows);
 		}
+
+		StoreVisibleRegions(&IPPU.ClipPSP[sub], 5, color_window[sub], n_regions, windows);
 	}
 #endif
 }

@@ -64,7 +64,7 @@
 #define M8 19
 
 void ComputeClipWindows ();
-static void pspDrawMode7 (int bg, uint8 D);
+static void pspDrawMode7 (bool8 sub, int bg, uint8 D);
 extern int os9x_BG0,os9x_BG1,os9x_BG2,os9x_BG3,os9x_OBJ,os9x_easy,os9x_fastsprite;
 extern int os9x_render;
 
@@ -246,6 +246,41 @@ inline void pspSelectAddSubMode()  {
 
 
 
+// The subscreen marks pixels without a subscreen layer with the fixed colour,
+// and blending finds them again with a colour test. Palette entries that equal
+// one of the fixed colours of this pass are therefore moved off by one step.
+static u8 key_colours[0x8000/8];
+
+static inline bool pspIsKeyColour(u16 col) {
+	col&=0x7fff;
+	return (key_colours[col>>3]>>(col&7))&1;
+}
+
+static u16 pspAvoidKeyColour(u16 col) {
+	static const u16 steps[]={1<<10,1<<5,1,(1<<10)|(1<<5),(1<<10)|1,(1<<5)|1,(1<<10)|(1<<5)|1,2<<10};
+	if (!pspIsKeyColour(col)) return col;
+	for (unsigned int i=0;i<sizeof(steps)/sizeof(steps[0]);i++)
+		if (!pspIsKeyColour(col^steps[i])) return col^steps[i];
+	return col^steps[0];
+}
+
+static void pspFilterClut(u16 *c) {
+	if (rendering_beware_fix16)
+		for (int i=0;i<256;i++) c[i]=pspAvoidKeyColour(c[i]);
+	c[0]|=0x8000;
+}
+
+// Space for one tile per 8 pixels on every line, plus the tiles that are split
+// at the screen edges and by up to 5 window regions.
+#define TILES_PER_LINE (256/8+12)
+
+// Tiles a sprite can need within the current lines.
+static inline int pspSpriteTiles(int Size) {
+	int tiles=Size/8;
+	int rows=(GPUPack.GFX.EndY-GPUPack.GFX.StartY)/8+2;
+	return (rows<tiles ? rows : tiles)*(tiles+GPUPack.GFX.pCurrentClip->Count [4]);
+}
+
 void initRendering(){
 	sceGuStart(GU_DIRECT,list);
 	//rendering options
@@ -265,12 +300,7 @@ void initRendering(){
 	last_palette=0;  //start in non directcolour mode, coz first things to be rendered are s
 	clut = (u16*)NO_CPU_CACHE(&clut256[0]);
 	memcpy(clut,&IPPU.ScreenColors[0],256*2);		
-	if (rendering_beware_fix16)
-	for (int i=0;i<256;i++) {
-		if (clut[i]==fixedcol16) clut[i]^=1<<10; //swap blue 1st bit
-	}
-	
-	clut[0]|=0x8000;
+	pspFilterClut(clut);
   sceGuClutLoad(256/16,clut);
   
 }
@@ -320,7 +350,7 @@ void pspDrawFASTOBJS (bool8 OnMain, uint8 D, uint8 drawmode)
 			int Size = GPUPack.GFX.Sizes[S];;
 			if (VPos + Size <= (int) GPUPack.GFX.StartY || VPos > (int) GPUPack.GFX.EndY)  continue;
 
-			num_vert+=(Size/8)*(Size/8);
+			num_vert+=pspSpriteTiles(Size);
 	}
 
 
@@ -480,7 +510,7 @@ void pspDrawOBJS (bool8 OnMain, uint8 D, uint8 drawmode) {
 			if (VPos + Size <= (int) GPUPack.GFX.StartY || VPos > (int) GPUPack.GFX.EndY)
 		    continue;
 			//drawing sub/added sprites => palette has to be 4-7			
-			num_vert+=(Size/8)*(Size/8);
+			num_vert+=pspSpriteTiles(Size);
 	}
 	
 	
@@ -640,15 +670,11 @@ void pspDrawBackgroundMosaic (uint32 BGMode, uint32 bg, uint8 Z1, uint8 Z2) {
 			last_palette=GPUPack.BG.DirectColourMode;
 			clut = (u16*)NO_CPU_CACHE(&clut256[0]);
 			memcpy(clut,GPUPack.GFX.ScreenColors,256*2);			
-			if (rendering_beware_fix16)
-			for (int i=0;i<256;i++) {
-				if (clut[i]==fixedcol16) clut[i]^=1<<10; //swap blue 1st bit
-			}
-			clut[0]|=0x8000;
+	pspFilterClut(clut);
   		sceGuClutLoad(256/16,clut);			
 	}
   //bg is 32x30 tile but needs more in case of clipping or scroll changing every line
-	int num_vert=((GPUPack.GFX.EndY-GPUPack.GFX.StartY+1)+2)*(256/PPUPack.PPU.Mosaic+6);
+	int num_vert=(GPUPack.GFX.EndY-GPUPack.GFX.StartY+1)*(256/PPUPack.PPU.Mosaic+12);
   if (!(_verticesCol=(struct VertexCol*)sceGuGetMemory(num_vert*2* sizeof(struct VertexCol)))){
   	debug_log("not enough vertices!");
   	return;
@@ -824,16 +850,12 @@ void pspDrawBackgroundMode5 (uint32 /* BGMODE */, uint32 bg, uint8 Z1, uint8 Z2)
 			last_palette=GPUPack.BG.DirectColourMode;
 			clut = (u16*)NO_CPU_CACHE(&clut256[0]);
 			memcpy(clut,GPUPack.GFX.ScreenColors,256*2);
-			if (rendering_beware_fix16)
-			for (int i=0;i<256;i++) {
-				if (clut[i]==fixedcol16) clut[i]^=1<<10; //swap blue 1st bit
-			}
-			clut[0]|=0x8000;
+	pspFilterClut(clut);
   		sceGuClutLoad(256/16,clut);
 	}
 
   //bg is 32x30 tile but needs more in case of clipping or scroll changing every line
-	int num_vert=((GPUPack.GFX.EndY-GPUPack.GFX.StartY+1)+2)*(256/8+6);
+	int num_vert=(GPUPack.GFX.EndY-GPUPack.GFX.StartY+1)*TILES_PER_LINE*2;
   if (!(vertices[current_bitshift]=(struct Vertex*)sceGuGetMemory(num_vert*2* sizeof(struct Vertex)))){
   	debug_log("not enough vertices!");
   	return;
@@ -1138,15 +1160,11 @@ pgPrintBG(0,10,0xffff,str);
 			last_palette=GPUPack.BG.DirectColourMode;
 			clut = (u16*)NO_CPU_CACHE(&clut256[0]);
 			memcpy(clut,GPUPack.GFX.ScreenColors,256*2);			
-			if (rendering_beware_fix16)
-			for (int i=0;i<256;i++) {
-				if (clut[i]==fixedcol16) clut[i]^=1<<10; //swap blue 1st bit
-			}
-			clut[0]|=0x8000;
+	pspFilterClut(clut);
   		sceGuClutLoad(256/16,clut);			
 	}
   //bg is 32x30 tile but needs more in case of clipping or scroll changing every line
-	int num_vert=((GPUPack.GFX.EndY-GPUPack.GFX.StartY+1)+2)*(256/8+6);			
+	int num_vert=(GPUPack.GFX.EndY-GPUPack.GFX.StartY+1)*TILES_PER_LINE;			
   if (!(vertices[current_bitshift]=(struct Vertex*)sceGuGetMemory(num_vert*2* sizeof(struct Vertex)))){
   	debug_log("not enough vertices!");
   	return;
@@ -1387,6 +1405,59 @@ info(32,1,st);
 
 	
 	
+static void pspClearLines (int starty, int endy, int flags) {
+	sceGuScissor(0,starty,256,endy+1);
+	sceGuClear(flags);
+}
+
+// Clears the colour window of a segment.
+static void pspClearWindow (const struct ClipDataPSP *clip, int starty, int endy, int flags) {
+	if (!clip->Count [5]) {
+		pspClearLines(starty,endy,flags);
+		return;
+	}
+	for (int c=0;c<clip->Count [5];c++)
+		if (clip->Left [c][5]<clip->Right [c][5]) {
+			sceGuScissor(clip->Left [c][5],starty,clip->Right [c][5],endy+1);
+			sceGuClear(flags);
+		}
+}
+
+static inline bool pspNothingVisible (const struct ClipDataPSP *clip, int layer) {
+	return clip->Count [layer]==1 && clip->Left [0][layer]>=clip->Right [0][layer];
+}
+
+// All segments of the pass, and the lines they cover.
+static int band_starty,band_endy;
+
+// The GE list holds 4 MB; leave room for the biggest layer and the final blend.
+#define GE_LIST_LIMIT (3*1024*1024)
+
+// Points the renderer at the next run of lines on which the layer has the same
+// window. Restores the whole pass when there are no more.
+static bool pspNextLayerRun (int *segment, int sub, int layer) {
+	while (*segment<RasterSegmentCount && sceGuCheckList()<GE_LIST_LIMIT) {
+		int first=*segment;
+		struct ClipDataPSP *clip=&RasterClips [RasterSegments [first].Clip][sub];
+
+		*segment=S9xRasterClipRun(first,sub,layer);
+		if (pspNothingVisible(clip,layer)) continue;
+
+		GPUPack.GFX.pCurrentClip=clip;
+		GPUPack.GFX.StartY=RasterSegments [first].StartY;
+		GPUPack.GFX.EndY=RasterSegments [*segment-1].EndY;
+		sceGuScissor(0,GPUPack.GFX.StartY,256,GPUPack.GFX.EndY+1);
+		return true;
+	}
+	GPUPack.GFX.StartY=band_starty;
+	GPUPack.GFX.EndY=band_endy;
+	sceGuScissor(0,band_starty,256,band_endy+1);
+	return false;
+}
+
+#define FOR_LAYER_RUNS(sub,layer) \
+	for (int segment=0;pspNextLayerRun(&segment,sub,layer);)
+
 //drawmode is : 0 => everything (for sub & main when no transp)
 //     					1 => only what's added/subbed (for main)
 //							2 => only what's not added/subbed (for main)
@@ -1398,509 +1469,328 @@ void pspRenderScreen (uint8 *Screen, bool8 sub, uint8 D, uint8 drawmode)
 	    		 ((drawmode==2)&&(!SUB_OR_ADD(a))) \
 	    	 )	
 	    	 
-#define TO_DRAW_OBJ(a) \
-	( (drawmode==0) || \
-	    		 ((drawmode==1)&&SUB_OR_ADD(a)) ||\
-	    		 (drawmode==2) \
-	    	 )		    	 
-	    	 
-	bool8 BG0;
-  bool8 BG1;
-  bool8 BG2;
-  bool8 BG3;
-  bool8 OB;
+#define DRAW_BG(bg,Z1,Z2) \
+	if (On [bg] && TO_DRAW(bg)) \
+		FOR_LAYER_RUNS(sub,bg) pspDrawBackground (PPUPack.PPU.BGMode, bg, Z1, Z2);
 
-  GPUPack.GFX.S = Screen;
-    
-  if (!sub) {
-		GPUPack.GFX.pCurrentClip = &IPPU.ClipPSP [0];
-		BG0 = ON_MAIN (0);
-		BG1 = ON_MAIN (1);
-		BG2 = ON_MAIN (2);
-		BG3 = ON_MAIN (3);
-		OB  = ON_MAIN (4);
-  } else {
-		GPUPack.GFX.pCurrentClip = &IPPU.ClipPSP [1];
-		BG0 = ON_SUB (0);
-		BG1 = ON_SUB (1);
-		BG2 = ON_SUB (2);
-		BG3 = ON_SUB (3);
-		OB  = ON_SUB (4);
-  }
-  
-  if (PPUPack.PPU.BGMode <= 1) {
-		if (OB){//&&os9x_OBJ) {
-			if (TO_DRAW_OBJ(4)) {
-	    	if (os9x_fastsprite) pspDrawFASTOBJS (!sub, D,drawmode);
-	    	else pspDrawOBJS (!sub, D,drawmode);
-	  	}
+	bool8 On [5];
+
+	GPUPack.GFX.S = Screen;
+	for (int i=0;i<5;i++) On [i] = sub ? ON_SUB (i) : ON_MAIN (i);
+
+	// Sprites that take no part in blending are still needed in the first pass
+	// of modes 2-7, to hide the backgrounds behind them.
+	if (On [4] && (PPUPack.PPU.BGMode > 1 || drawmode != 1 || SUB_OR_ADD(4)))
+		FOR_LAYER_RUNS(sub,4) {
+			if (os9x_fastsprite && PPUPack.PPU.BGMode != 7) pspDrawFASTOBJS (!sub, D,drawmode);
+			else pspDrawOBJS (!sub, D,drawmode);
 		}
-		if (BG0){//&&os9x_BG0) {	    
-	    if (TO_DRAW(0)) {	    	
-	    	pspDrawBackground (PPUPack.PPU.BGMode, 0, D + 10, D + 14);
-	    }
-		}
-		if (BG1){//&&os9x_BG1) {			    
-			if (TO_DRAW(1)) {				
-				pspDrawBackground (PPUPack.PPU.BGMode, 1, D + 9, D + 13);
-			}
-		}
-		if (BG2){//&&os9x_BG2) {	    
-	    if (TO_DRAW(2)) {	    	
-	    	pspDrawBackground (PPUPack.PPU.BGMode, 2, D + 3,  (ROM_GLOBAL [0x2105] & 8) == 0 ? D + 6 : D + 17);
-	    }
-		}
-		if (BG3 && PPUPack.PPU.BGMode == 0){// && os9x_BG3) {	    
-	    if (TO_DRAW(3)) {	    	
-	    	pspDrawBackground (PPUPack.PPU.BGMode, 3, D + 2, D + 5);
-	    }
-		}
+
+	if (PPUPack.PPU.BGMode <= 1) {
+		DRAW_BG(0, D + 10, D + 14)
+		DRAW_BG(1, D + 9, D + 13)
+		DRAW_BG(2, D + 3, (ROM_GLOBAL [0x2105] & 8) == 0 ? D + 6 : D + 17)
+		if (PPUPack.PPU.BGMode == 0) DRAW_BG(3, D + 2, D + 5)
 	} else if (PPUPack.PPU.BGMode != 7) {
-		if (OB){//&&os9x_OBJ) {
-			if (os9x_fastsprite) pspDrawFASTOBJS (!sub, D,drawmode);
-	    	else pspDrawOBJS (!sub, D,drawmode);
-		}
-		if (BG0){//&&os9x_BG0) {
-	    if (TO_DRAW(0)) {
-	    	pspDrawBackground (PPUPack.PPU.BGMode, 0, D + 5, D + 13);
-	    }
-		}
-		if (PPUPack.PPU.BGMode != 6 && BG1){// &&os9x_BG1) {
-	    if (TO_DRAW(1)) {
-	    	pspDrawBackground (PPUPack.PPU.BGMode, 1, D + 2, D + 9);
-	    }
-		}
+		DRAW_BG(0, D + 5, D + 13)
+		if (PPUPack.PPU.BGMode != 6) DRAW_BG(1, D + 2, D + 9)
 	} else {
-    	//return;
-#if 1
-	if (OB)// &&os9x_OBJ)
-	{
-
-	    pspDrawOBJS (!sub, D,drawmode);
+		if (On [0] && TO_DRAW(0))
+			pspDrawMode7 (sub, 0, D);
+		// EXTBG: the same pixels again as BG2, with bit 7 as the priority.
+		if ((ROM_GLOBAL [0x2133] & 0x40) && On [1] && TO_DRAW(1))
+			pspDrawMode7 (sub, 1, D);
 	}
-	if (BG0 && TO_DRAW(0))
-	    pspDrawMode7 (0, D);
-	// EXTBG: the same pixels again as BG2, with bit 7 as the priority.
-	if ((ROM_GLOBAL [0x2133] & 0x40) && BG1 && TO_DRAW(1))
-	    pspDrawMode7 (1, D);
-#endif
-    }
-#undef TO_DRAW    
+#undef DRAW_BG
+#undef TO_DRAW
 }
 
+// Offsets in VRAM of the 256x256 render targets.
+#define SUB_TARGET   (512*272*2*2+256*240*2+0*256*256*2)
+#define MAIN_TARGET  (512*272*2*2+256*240*2+1*256*256*2)
+#define FINAL_TARGET (512*272*2*2+256*240*2+2*256*256*2)
 
+#define GU_COLOUR_BITS ((0x1F<<3)|(0x1F<<11)|(0x1F<<19))
 
-extern "C" void psp_log_boot_stage(const char *stage);
-void pspS9xUpdateScreen (){
-	static bool logged_psp = false;
-	if (!logged_psp) psp_log_boot_stage("Psp_Entry\n");
-  int i;  
-  
-  render_timestamp++;
+static inline u32 pspColour32 (u16 col) {
+	return ((col&31)<<3)|(((col>>5)&31)<<11)|(((col>>10)&31)<<19);
+}
 
-  /*GPUPack.GFX.S = GPUPack.GFX.Screen;
-  GPUPack.GFX.r2131 = ROM_GLOBAL [0x2131];
-  GPUPack.GFX.r212c = ROM_GLOBAL [0x212c];
-  GPUPack.GFX.r212d = ROM_GLOBAL [0x212d];
-  GPUPack.GFX.r2130 = ROM_GLOBAL [0x2130];
-  GPUPack.GFX.Pseudo = (ROM_GLOBAL [0x2133] & 8) != 0 &&
-    (GPUPack.GFX.r212c & 15) != (GPUPack.GFX.r212d & 15) &&
-    (GPUPack.GFX.r2131 & 0x3f) == 0;
-
-  if (IPPU.OBJChanged)
-    S9xSetupOBJ ();
-
-  if (PPUPack.PPU.RecomputeClipWindows)
-    {
-      ComputeClipWindows ();
-      PPUPack.PPU.RecomputeClipWindows = FALSE;
-    }
-*/
-
-  GPUPack.GFX.StartY = IPPU.PreviousLine;
-  if ((GPUPack.GFX.EndY = IPPU.CurrentLine - 1) >= PPUPack.PPU.ScreenHeight)
-    GPUPack.GFX.EndY = PPUPack.PPU.ScreenHeight - 1;
-
-  uint32 starty = GPUPack.GFX.StartY;
-  uint32 endy = GPUPack.GFX.EndY;
-    
-  if (tile_cache_reset) tile_reset_cache();
-  else tile_resetask=0;    
-                
-  if (GPUPack.GFX.Pseudo)	{
-  	GPUPack.GFX.r2131 = 0x5f;
-	  GPUPack.GFX.r212d = (ROM_GLOBAL [0x212c] ^ ROM_GLOBAL [0x212d]) & 15;
-	  GPUPack.GFX.r212c &= ~GPUPack.GFX.r212d;
-	  GPUPack.GFX.r2130 |= 2;
+// Draws lines of the current 256x256 texture at the same position.
+static void pspCopyLines (int starty, int endy, int z) {
+	struct Vertex *v=(struct Vertex*)sceGuGetMemory(4*2*sizeof(struct Vertex));
+	for (int i=0;i<4;i++) {
+		v[i*2].u=v[i*2].x=i*64;        v[i*2].v=v[i*2].y=starty;       v[i*2].z=z;
+		v[i*2+1].u=v[i*2+1].x=i*64+64; v[i*2+1].v=v[i*2+1].y=endy+1;   v[i*2+1].z=z;
 	}
+	sceGuDrawArray(GU_SPRITES,GU_TEXTURE_16BIT|GU_VERTEX_16BIT|GU_TRANSFORM_2D,4*2,0,v);
+}
 
-  if (!os9x_easy&&!PPUPack.PPU.ForcedBlanking && ADD_OR_SUB_ON_ANYTHING && (GPUPack.GFX.r2130 & 0x30) != 0x30 &&
-	  	!((GPUPack.GFX.r2130 & 0x30) == 0x10 && IPPU.ClipPSP [1].Count[5] == 0)){	  		
-	  fixedcol=((int)(IPPU.XB [PPUPack.PPU.FixedColourRed])<<3)|((int)(IPPU.XB [PPUPack.PPU.FixedColourGreen])<<11)|((int)(IPPU.XB [PPUPack.PPU.FixedColourBlue])<<19);	  	
-	  fixedcol16=((int)(IPPU.XB [PPUPack.PPU.FixedColourRed])<<0)|((int)(IPPU.XB [PPUPack.PPU.FixedColourGreen])<<5)|((int)(IPPU.XB [PPUPack.PPU.FixedColourBlue])<<10);	  	
-info(32,0,"transp");
-		//get current add_sub_mode 
-	  pspSelectAddSubMode ();
-	  
-	  int _2passblending,_fixaddsub;
-	  if ((add_sub_mode==1)||(add_sub_mode==4)) _2passblending=1;
-	  else _2passblending=0;	  	  
-	  if ((add_sub_mode==2)||(add_sub_mode==5)) _fixaddsub=1;
-	  else _fixaddsub=0;	  	  
-	  
-		if (_2passblending||_fixaddsub) rendering_beware_fix16=1;
-		if (!logged_psp) psp_log_boot_stage("Psp_Transp_Init\n");
-		//start a new rendering pass
-		initRendering();
-		if (!logged_psp) psp_log_boot_stage("Psp_Transp_AfterInit\n");
-				
-		//set subscreen as drawing buffer
-		sceGuDrawBufferList(GU_PSM_5551,(void*)(512*272*2*2+256*240*2+0*256*256*2),256);		
-		sceGuTexMode(GU_PSM_T8,0,0,0); //8bit texture
-		
-		//clear the ZBuffer
-		sceGuScissor(0,starty,256,endy/*-starty*/+1);
-		sceGuClearDepth(0);
-		sceGuClear(GU_DEPTH_BUFFER_BIT);
-																						  		
-		//subscreen colour window handling
-	  if ( IPPU.ClipPSP [1].Count [5]) {
-	  	// Colour window enabled on subscreen	  	
+#define SAME_BACKDROP   1
+#define SAME_FIXED      2
+#define SAME_MAINWINDOW 4
+#define SAME_SUBWINDOW  8
 
-info(32,1,"color win sub   ");
-			// first we clear it with 0
-			// if 2 pass blending is need, 0 will be used to detect fixed colour
-			// so the "normal black", 0, is replaced by 1 (dark blue)
-			if (rendering_beware_fix16) {
-				if (fixedcol==0) sceGuClearColor(1<<19);
-				else sceGuClearColor(0);
-			} else sceGuClearColor(0);
-			
-	   	sceGuClear(GU_COLOR_BUFFER_BIT);
-	   		   	
-	   	// then with FixedColour where it will be rendered
-	   	sceGuClearColor(fixedcol);
-  		for (uint32 c = 0; c < IPPU.ClipPSP [1].Count [5]; c++) {
-  			//char st[64];sprintf(st,"l %d r %d",IPPU.ClipPSP [1].Left [c][5],IPPU.ClipPSP [1].Right [c][5]);
-  			//info(32,15+c,st);
-  			if (IPPU.ClipPSP [1].Right [c][5] > IPPU.ClipPSP [1].Left [c][5]){
-			 		//current rendering area
-	    		sceGuScissor(IPPU.ClipPSP [1].Left [c][5],starty,(IPPU.ClipPSP [1].Right [c][5]/*-IPPU.ClipPSP [1].Left [c][5]*/)+1,endy/*-starty*/+1);
-     			sceGuClear(GU_COLOR_BUFFER_BIT);
-     		}
-     	}
-     	sceGuScissor(0,starty,256,endy/*-starty*/+1);
-    } else {
-    	// No colour window enabled on subscreen
-info(32,1,"no color win sub");
-    	// we clear it with FixedColour    				
-    	sceGuClearColor(fixedcol);
-	   	sceGuClear(GU_COLOR_BUFFER_BIT);
-	  }
-	  	  	  			   
-	  if (ANYTHING_ON_SUB)  {
-info(32,2,"rendering subscreen ");								
-	      if (!logged_psp) psp_log_boot_stage("Psp_Transp_Sub\n");
-	      pspRenderScreen (GPUPack.GFX.SubScreen, true, SUB_SCREEN_DEPTH,0);
-	  } else {
-info(32,2,"nothing on subscreen");
-		}							
-		
-	  //now main screen	  	  
-	  sceGuDrawBufferList(GU_PSM_5551,(void*)(512*272*2*2+256*240*2+1*256*256*2),256);	  
-	  	  
-	  //handle main screen colour window
-	  
-		if (IPPU.ClipPSP [0].Count[5]) {
-			// Colour window enabled on mainscreen
-			int col=(((IPPU.ScreenColors [0])&31)<<3)|(((IPPU.ScreenColors [0]>>5)&31)<<11)|(((IPPU.ScreenColors [0]>>10)&31)<<19);			
-info(32,3,"color win main   ");
-			// first we clear it with 0 everywhere
-			if (rendering_beware_fix16) {
-				if (fixedcol==0) sceGuClearColor(1<<19);
-				else sceGuClearColor(0);
-			} else sceGuClearColor(0);
-			
-	   	sceGuClear(GU_COLOR_BUFFER_BIT);	   	
-	   	// and back color inside rendered area
-	   		   	
-	   	if (rendering_beware_fix16) {
-				if (fixedcol==IPPU.ScreenColors [0]) col^=1<<19;
-			} 
-			sceGuClearColor(col);
-  		for (uint32 c = 0; c < IPPU.ClipPSP [0].Count [5]; c++) {
-  			if (IPPU.ClipPSP [0].Right [c][5] > IPPU.ClipPSP [0].Left [c][5]){
-		  		//current rendering area
-	     		sceGuScissor(IPPU.ClipPSP [0].Left [c][5],starty,(IPPU.ClipPSP [0].Right [c][5]/*-IPPU.ClipPSP [0].Left [c][5]*/)+1,endy/*-starty*/+1);
-     			sceGuClear(GU_COLOR_BUFFER_BIT);
-     		}
-     	}
-     	sceGuScissor(0,starty,256,endy/*-starty*/+1);    
-	   		   		   	
-	   	// perhaps we should only do that when subscreen & mainscreen colour window aren't overlapping
-	   	// then we copy subscreen where there are pixels
-	   	if (ANYTHING_ON_SUB){
-	   		sceGuTexMode(GU_PSM_5551,0,0,0); //16bit texture
-	  		sceGuDisable(GU_ALPHA_TEST);	  			  		
-	  		sceGuDepthFunc(GU_LESS);
-				sceGuDepthMask(GU_TRUE);				
-				sceGuTexImage(0,256,256,256,(u8*)(0x44000000+512*272*2*2+256*240*2+0*256*256*2));				
-				_vertices = (struct Vertex*)sceGuGetMemory(4*2 * sizeof(struct Vertex));
-    		_vertices_ptr=_vertices;
-    		for (i=0;i<256;i+=64){
-    			_vertices_ptr->u = i; _vertices_ptr->v = starty;
-					_vertices_ptr->x = i; _vertices_ptr->y = starty;_vertices_ptr->z = 0;
-					_vertices_ptr++;
-					_vertices_ptr->u = i+64; _vertices_ptr->v = endy+1;
-					_vertices_ptr->x = i+64; _vertices_ptr->y = endy+1;_vertices_ptr->z = 0;
-					_vertices_ptr++;
-				}    		
-				sceGuDrawArray(GU_SPRITES,GU_TEXTURE_16BIT|GU_VERTEX_16BIT|GU_TRANSFORM_2D,2*4,0,_vertices);												
-	 			sceGuEnable(GU_ALPHA_TEST);	 				 			
-	 			sceGuDepthFunc(GU_GREATER);
-				sceGuDepthMask(GU_FALSE);
-				sceGuTexMode(GU_PSM_T8,0,0,0); //8bit texture
-	   	}
-	   	
-	   	// we set ZBuffer to 0
-	   	// so further blending won't update others pixels (outside colour window)	   		   	
-			sceGuClearDepth(0);			
-			sceGuClear(GU_DEPTH_BUFFER_BIT);
-			// and 1 to updatable area
-			sceGuClearDepth(1);			
-  		for (uint32 c = 0; c < IPPU.ClipPSP [0].Count [5]; c++) {
-  			if (IPPU.ClipPSP [0].Right [c][5] > IPPU.ClipPSP [0].Left [c][5]){
-		  		//current rendering area
-	     		sceGuScissor(IPPU.ClipPSP [0].Left [c][5],starty,(IPPU.ClipPSP [0].Right [c][5]/*-IPPU.ClipPSP [0].Left [c][5]*/)+1,endy/*-starty*/+1);
-     			sceGuClear(GU_DEPTH_BUFFER_BIT);
-     		}
-     	}
-     	// and back to whole  rendering area
-     	sceGuScissor(0,starty,256,endy/*-starty*/+1);
-    } else {
-    	// Colour window disabled on mainscreen
-info(32,3,"no color win main");
-			// we clear it with ScreenColors[0]
-	   	sceGuClearColor((((IPPU.ScreenColors [0])&31)<<3)|(((IPPU.ScreenColors [0]>>5)&31)<<11)|(((IPPU.ScreenColors [0]>>10)&31)<<19));	   	
-	   	//clear Z buffer, TODO : check if Zbuffer clear is needed each time (ADD_OR_SUB(5) only since no colour window ?)
-	  	sceGuClearDepth(1);//MAIN_SCREEN_DEPTH);//0??? seiken3 dialog
-	   	sceGuClear(GU_COLOR_BUFFER_BIT|GU_DEPTH_BUFFER_BIT);
-	  }
-						
-		// now first pass main screen (with BG/OBJ to be combined with subscreen/fixed colour
-		//invalidate last palette
-				
-	  if (!logged_psp) psp_log_boot_stage("Psp_Transp_Main1\n");
-	  pspRenderScreen (GPUPack.GFX.Screen, false, SUB_SCREEN_DEPTH,1);
-	  if (!logged_psp) psp_log_boot_stage("Psp_Transp_Main1_Done\n");
-	  	  	  	  
-	  // now draw on final buffer 	  	 	
-	  // if rendering mode == 0, then draw directly on final screen
-	  
-	  sceGuDrawBufferList(GU_PSM_5551,(void*)(512*272*2*2+256*240*2+2*256*256*2),256);	  
-	  
-	  	  	  	  	  	  	  		
-		// first, simple copy of first pass main screen
+// First segment after "first" that differs from it in one of these properties.
+static int pspSegmentRun (int first, int what) {
+	const struct RasterSegment *a=&RasterSegments [first];
+	int end=RasterSegmentCount;
+
+	for (int i=first+1;i<end;i++) {
+		const struct RasterSegment *b=&RasterSegments [i];
+		if ((what&SAME_BACKDROP) && a->Backdrop!=b->Backdrop) return i;
+		if ((what&SAME_FIXED) && a->Fixed!=b->Fixed) return i;
+		if (a->Clip==b->Clip) continue;
+		if ((what&SAME_MAINWINDOW) && !S9xRasterSameClip(first,i,0,5)) return i;
+		if ((what&SAME_SUBWINDOW) && !S9xRasterSameClip(first,i,1,5)) return i;
+	}
+	return end;
+}
+
+#define FOR_SEGMENT_RUNS(what) \
+	for (int first=0,next;first<RasterSegmentCount && (next=pspSegmentRun(first,what),true);first=next)
+
+static bool pspColourMathVisible () {
+	for (int i=0;i<RasterSegmentCount;i++)
+		if (!pspNothingVisible(&RasterClips [RasterSegments [i].Clip][1],5)) return true;
+	return false;
+}
+
+// Blends the subscreen or fixed colour, drawn in SUB_TARGET, over the lines.
+static void pspBlendLines (const struct RasterSegment *seg, int starty, int endy, bool twopass) {
+	const struct ClipDataPSP *mainclip=&RasterClips [seg->Clip][0];
+	const struct ClipDataPSP *subclip=&RasterClips [seg->Clip][1];
+	const u32 fixed=pspColour32(seg->Fixed);
+	const int z=SUB_OR_ADD(5) ? 0 : 1; //the backdrop has depth 1
+	const int op=(add_sub_mode<=3) ? 2 : 0; //subtract or add
+	const u32 factor=(add_sub_mode==3 || add_sub_mode==6) ? 0xffffff : 0x7f7f7f;
+
+	if (pspNothingVisible(subclip,5)) return;
+
+	// Without a colour window, and with a blended backdrop, everything is
+	// blended. Otherwise the depth from the main screen says what is.
+	if (!mainclip->Count [5] && SUB_OR_ADD(5)) sceGuDisable(GU_DEPTH_TEST);
+	else sceGuEnable(GU_DEPTH_TEST);
+
+	if (twopass) {
+		// Halving does not apply where only the fixed colour is blended.
+		sceGuBlendFunc(op,GU_FIX,GU_FIX,0xffffff,0xffffff);
+		sceGuColorFunc(GU_EQUAL,fixed,GU_COLOUR_BITS);
+		pspCopyLines(starty,endy,z);
+		sceGuColorFunc(GU_NOTEQUAL,fixed,GU_COLOUR_BITS);
+	}
+	sceGuBlendFunc(op,GU_FIX,GU_FIX,factor,factor);
+
+	if (!subclip->Count [5]) {
+		pspCopyLines(starty,endy,z);
+		return;
+	}
+	for (int c=0;c<subclip->Count [5];c++)
+		if (subclip->Left [c][5]<subclip->Right [c][5]) {
+			sceGuScissor(subclip->Left [c][5],starty,subclip->Right [c][5],endy+1);
+			pspCopyLines(starty,endy,z);
+		}
+	sceGuScissor(0,band_starty,256,band_endy+1);
+}
+
+static void pspRenderBlended () {
+	const bool twopass=(add_sub_mode==1)||(add_sub_mode==4);
+	const bool fixaddsub=(add_sub_mode==2)||(add_sub_mode==5);
+
+	rendering_beware_fix16=twopass||fixaddsub;
+	for (int i=0;i<RasterSegmentCount;i++)
+		key_colours [RasterSegments [i].Fixed>>3]|=1<<(RasterSegments [i].Fixed&7);
+
+	initRendering();
+
+	// Subscreen
+	sceGuDrawBufferList(GU_PSM_5551,(void*)SUB_TARGET,256);
+	sceGuTexMode(GU_PSM_T8,0,0,0); //8bit texture
+
+	sceGuClearDepth(0);
+	pspClearLines(band_starty,band_endy,GU_DEPTH_BUFFER_BIT);
+
+	FOR_SEGMENT_RUNS(SAME_FIXED|SAME_SUBWINDOW) {
+		const struct RasterSegment *seg=&RasterSegments [first];
+		const struct ClipDataPSP *clip=&RasterClips [seg->Clip][1];
+		int endy=RasterSegments [next-1].EndY;
+
+		if (clip->Count [5]) {
+			// Nothing is blended outside the window: use black there, or
+			// almost black if that is what the colour test looks for.
+			sceGuClearColor((twopass && seg->Fixed==0) ? 1<<19 : 0);
+			pspClearLines(seg->StartY,endy,GU_COLOR_BUFFER_BIT);
+		}
+		sceGuClearColor(pspColour32(seg->Fixed));
+		pspClearWindow(clip,seg->StartY,endy,GU_COLOR_BUFFER_BIT);
+	}
+	sceGuScissor(0,band_starty,256,band_endy+1);
+
+	if (ANYTHING_ON_SUB) pspRenderScreen (GPUPack.GFX.SubScreen, true, SUB_SCREEN_DEPTH,0);
+
+	// Main screen, blended layers
+	sceGuDrawBufferList(GU_PSM_5551,(void*)MAIN_TARGET,256);
+
+	bool windowed=false;
+	FOR_SEGMENT_RUNS(SAME_BACKDROP|SAME_MAINWINDOW) {
+		const struct RasterSegment *seg=&RasterSegments [first];
+		const struct ClipDataPSP *clip=&RasterClips [seg->Clip][0];
+		int endy=RasterSegments [next-1].EndY;
+
+		if (clip->Count [5]) {
+			windowed=true;
+			sceGuClearColor(0);
+			pspClearLines(seg->StartY,endy,GU_COLOR_BUFFER_BIT);
+		}
+		sceGuClearColor(pspColour32(seg->Backdrop));
+		pspClearWindow(clip,seg->StartY,endy,GU_COLOR_BUFFER_BIT);
+	}
+	sceGuScissor(0,band_starty,256,band_endy+1);
+
+	if (windowed && ANYTHING_ON_SUB) {
+		// The depth buffer still has the subscreen: copy its pixels to where
+		// the main screen is black.
 		sceGuTexMode(GU_PSM_5551,0,0,0); //16bit texture
-		sceGuTexImage(0,256,256,256,(u16*)(0x44000000+512*272*2*2+256*240*2+1*256*256*2));				
-		sceGuDisable(GU_DEPTH_TEST);
 		sceGuDisable(GU_ALPHA_TEST);
-	  
-	  int zmin;
-		if ((!IPPU.ClipPSP [0].Count[5])&&SUB_OR_ADD(5)){
-			//no colour window on mainscreen
-			//and sub_or_add back colour as well
-			//so no need to filter subscreen, the whole will be blended
-	  	//sceGuDepthFunc(GU_ALWAYS);	  	  	
-	  	zmin=0;
-	  } else {
-			// colour window on mainscreen or not sub_or_add back colour
-			// we have to filter rendering using ZBuffer
-			// but no update has to be done in ZBuffer in order to not corrupt the second pass of
-			// main screen rendering	
-			if (SUB_OR_ADD(5)) zmin=0; //depth of back is 1
-			else zmin=1;			
-	  }
-	  
-	  
-		_vertices = (struct Vertex*)sceGuGetMemory(4*2 * sizeof(struct Vertex));
-    _vertices_ptr=_vertices;
-    for (i=0;i<256;i+=64){
-    	_vertices_ptr->u = i; _vertices_ptr->v = starty;
-		_vertices_ptr->x = i; _vertices_ptr->y = starty;_vertices_ptr->z = zmin;
-		_vertices_ptr++;
-		_vertices_ptr->u = (i+64); _vertices_ptr->v = endy+1;
-		_vertices_ptr->x = (i+64); _vertices_ptr->y = endy+1;_vertices_ptr->z = zmin;
-		_vertices_ptr++;
-		}		    
-		sceGuDrawArray(GU_SPRITES,GU_TEXTURE_16BIT|GU_VERTEX_16BIT|GU_TRANSFORM_2D,2*4,0,_vertices);
-#ifndef RELEASE
-		if (SUB_OR_ADD(5)) {
-info(32,5,"sub added to back    ");	  
-    } else {
-info(32,5,"sub not added to back");
-	  }
-#endif  
-	  
-		
-		//load subscreen texture
-		sceGuTexImage(0,256,256,256,(u16*)(0x44000000+512*272*2*2+256*240*2+0*256*256*2));
-		
-		sceGuEnable(GU_DEPTH_TEST);
-		sceGuDepthMask(GU_TRUE);				
-		// now we'll add subscreen/fixedcolour
-		
-		if ((!IPPU.ClipPSP [0].Count[5])&&SUB_OR_ADD(5)){
-			//no colour window on mainscreen
-			//and sub_or_add back colour as well
-			//so no need to filter subscreen, the whole will be blended
-	  	//sceGuDepthFunc(GU_ALWAYS);
-	  	sceGuDisable(GU_DEPTH_TEST);
-		} else {
-			// colour window on mainscreen or not sub_or_add back colour
-			// we have to filter rendering using ZBuffer
-			// but no update has to be done in ZBuffer in order to not corrupt the second pass of
-			// main screen rendering									
-	  	sceGuDepthFunc(GU_LESS);
-	  }
-										
-		// setup blend mode
-		
-		   			
-		if (_2passblending) {
-			
-			//char st[32];sprintf(st,"%08X",fixedcol);info(32,20,st);
-			
-			sceGuEnable(GU_BLEND);			
-			if (add_sub_mode==1) sceGuBlendFunc(2,GU_FIX,GU_FIX,0xffffff,0xffffff);
-			else sceGuBlendFunc(0,GU_FIX,GU_FIX,0xffffff,0xffffff);										
-			
-			sceGuEnable(GU_COLOR_TEST); //color test
-			sceGuColorFunc(GU_EQUAL,fixedcol,(0x1F<<3)|(0x1F<<11)|(0x1F<<19));
-			sceGuDrawArray(GU_SPRITES,GU_TEXTURE_16BIT|GU_VERTEX_16BIT|GU_TRANSFORM_2D,2*4,0,_vertices);
-			sceGuColorFunc(GU_NOTEQUAL,fixedcol,(0x1F<<3)|(0x1F<<11)|(0x1F<<19));
-			
-		} else sceGuEnable(GU_BLEND);
-		//detect blending type		
-		switch (add_sub_mode){
-			case 0:info(32,4,"oops!!");break;
-			case 1://sub1_2
-			info(32,4,"sub1_2");
-				sceGuBlendFunc(2,GU_FIX,GU_FIX,0x7f7f7f,0x7f7f7f); break;
-			case 2://fix sub
-			info(32,4,"subfix");
-				sceGuBlendFunc(2,GU_FIX,GU_FIX,0x7f7f7f,0x7f7f7f); break;
-			case 3://sub
-			info(32,4,"sub***");
-				sceGuBlendFunc(2,GU_FIX,GU_FIX,0xffffff,0xffffff); break;
-			case 4://add1_2
-			info(32,4,"add1_2");
-				sceGuBlendFunc(0,GU_FIX,GU_FIX,0x7f7f7f,0x7f7f7f); break;				
-			case 5://fix add
-			info(32,4,"addfix");
-				sceGuBlendFunc(0,GU_FIX,GU_FIX,0x7f7f7f,0x7f7f7f); break;				
-			case 6://add
-			info(32,4,"add***");
-				sceGuBlendFunc(0,GU_FIX,GU_FIX,0xffffff,0xffffff); break;			
-		}
-							   	
-		if (_fixaddsub) {							 
-			sceGuEnable(GU_COLOR_TEST); //color test
-			sceGuColorFunc(GU_NOTEQUAL,0,0xFFFFFF);
-			sceGuDrawArray(GU_SPRITES,GU_TEXTURE_16BIT|GU_VERTEX_16BIT|GU_TRANSFORM_2D,2*4,0,_vertices);		
-			
-		} else {
-			
-			if (IPPU.ClipPSP [1].Count [5]) {
-				//col win sub, so not apply blending everywhere
-  				for (uint32 c = 0; c < IPPU.ClipPSP [1].Count [5]; c++) {
-  					if (IPPU.ClipPSP [1].Right [c][5] > IPPU.ClipPSP [1].Left [c][5]){
-			 				//current rendering area
-	    				sceGuScissor(IPPU.ClipPSP [1].Left [c][5],starty,(IPPU.ClipPSP [1].Right [c][5]/*-IPPU.ClipPSP [1].Left [c][5]*/)+1,endy/*-starty*/+1);
-     					sceGuDrawArray(GU_SPRITES,GU_TEXTURE_16BIT|GU_VERTEX_16BIT|GU_TRANSFORM_2D,2*4,0,_vertices);
-     				}
-     			}
-     			sceGuScissor(0,starty,256,endy/*-starty*/+1);
-     		} else {
-     			sceGuDrawArray(GU_SPRITES,GU_TEXTURE_16BIT|GU_VERTEX_16BIT|GU_TRANSFORM_2D,2*4,0,_vertices);												
-     		}
-		}
-#if 0
-	 	waitRendering();
-#endif	 	
-		sceGuDisable(GU_BLEND);
-		if (_fixaddsub||_2passblending) {
-	 		sceGuDisable(GU_COLOR_TEST);
-	 	}
-	 	
-
-		sceGuTexMode(GU_PSM_T8,0,0,0);	//8bit texture
+		sceGuDepthFunc(GU_LESS);
+		sceGuDepthMask(GU_TRUE);
+		sceGuTexImage(0,256,256,256,(void*)(0x44000000+SUB_TARGET));
+		FOR_SEGMENT_RUNS(SAME_MAINWINDOW)
+			if (RasterClips [RasterSegments [first].Clip][0].Count [5])
+				pspCopyLines(RasterSegments [first].StartY,RasterSegments [next-1].EndY,0);
 		sceGuEnable(GU_ALPHA_TEST);
-		
-		
-		sceGuEnable(GU_DEPTH_TEST);
 		sceGuDepthFunc(GU_GREATER);
 		sceGuDepthMask(GU_FALSE);
-  		// and now second pass for mainscreen (OBJs/BGs not combined with subscreen)
-  		//invalidate last palette	  
-  	
-  		rendering_beware_fix16=0;
-		if (!logged_psp) psp_log_boot_stage("Psp_Transp_Main2\n");
-		pspRenderScreen (GPUPack.GFX.Screen, false,SUB_SCREEN_DEPTH,2);						
+		sceGuTexMode(GU_PSM_T8,0,0,0); //8bit texture
+	}
 
-		if (!logged_psp) psp_log_boot_stage("Psp_Transp_End\n");
-		endRendering();	  
-		if (!logged_psp) { logged_psp = true; psp_log_boot_stage("Psp_Transp_Done\n"); }
-	} else {
-		info(32,0,"notransp");
-	  		
-	  // 16bit and transparency but currently no transparency effects in
-	  // operation.
-	  
-	  
-	  if (!PPUPack.PPU.ForcedBlanking) {	  		  	
-	  	
-		if (!logged_psp) psp_log_boot_stage("Psp_NoTransp_Init\n");
-		rendering_beware_fix16=0;	  	
-		initRendering();
+	// Depth 0 outside the colour window keeps it from being blended.
+	if (windowed) {
+		sceGuClearDepth(0);
+		pspClearLines(band_starty,band_endy,GU_DEPTH_BUFFER_BIT);
+	}
+	sceGuClearDepth(1);
+	FOR_SEGMENT_RUNS(SAME_MAINWINDOW)
+		pspClearWindow(&RasterClips [RasterSegments [first].Clip][0],
+			RasterSegments [first].StartY,RasterSegments [next-1].EndY,GU_DEPTH_BUFFER_BIT);
+	sceGuScissor(0,band_starty,256,band_endy+1);
 
-	  	
-	  	sceGuDrawBufferList(GU_PSM_5551,(void*)(0x40000000+512*272*2*2+256*240*2+2*256*256*2),256);	  		  	
-	  	sceGuTexMode(GU_PSM_T8,0,0,0); //8bit texture
-	  								  		  		  	
-	  	//setup back colors
-	  	sceGuClearColor((((IPPU.ScreenColors [0]>>0)&31)<<3)|(((IPPU.ScreenColors [0]>>5)&31)<<11)|(((IPPU.ScreenColors [0]>>10)&31)<<19));	  	
-	  	if (IPPU.ClipPSP [0].Count[5]) {
-	  		for (uint32 c = 0; c < IPPU.ClipPSP [0].Count [5]; c++) {
-	  			if (IPPU.ClipPSP [0].Right [c][5] > IPPU.ClipPSP [0].Left [c][5]){
-		     		sceGuScissor(IPPU.ClipPSP [0].Left [c][5],starty,(IPPU.ClipPSP [0].Right [c][5]/*-IPPU.ClipPSP [0].Left [c][5]*/)+1,endy/*-starty*/+1);
-	     			sceGuClear(GU_COLOR_BUFFER_BIT);	     			
-	     		}
-	     	}
-	     	sceGuScissor(0,starty,256,endy/*-starty*/+1);
-	     	sceGuClearDepth(0);
-	     	sceGuClear(GU_DEPTH_BUFFER_BIT);
-	    } else {
-	    	sceGuScissor(0,starty,256,endy/*-starty*/+1);
-	    	sceGuClearDepth(0);
-		   	sceGuClear(GU_COLOR_BUFFER_BIT|GU_DEPTH_BUFFER_BIT);
-		  }
-		  
-		  if (!logged_psp) psp_log_boot_stage("Psp_NoTransp_Render\n");
-		  if (os9x_easy) {		  			  			  			  			  	
-		  	pspRenderScreen (GPUPack.GFX.Screen, true, SUB_SCREEN_DEPTH,0);		  	
-		  	pspRenderScreen (GPUPack.GFX.Screen, false, MAIN_SCREEN_DEPTH,0);
-		  } else	{		  	
-		  	pspRenderScreen (GPUPack.GFX.Screen, false, SUB_SCREEN_DEPTH,0);
-		  }		  		  	  			  
-		  if (!logged_psp) psp_log_boot_stage("Psp_NoTransp_End\n");
-		  endRendering();
-		  if (!logged_psp) { logged_psp = true; psp_log_boot_stage("Psp_NoTransp_Done\n"); }
+	pspRenderScreen (GPUPack.GFX.Screen, false, SUB_SCREEN_DEPTH,1);
+
+	// Final screen: the main screen, then the subscreen blended over it
+	sceGuDrawBufferList(GU_PSM_5551,(void*)FINAL_TARGET,256);
+	sceGuTexMode(GU_PSM_5551,0,0,0); //16bit texture
+	sceGuTexImage(0,256,256,256,(void*)(0x44000000+MAIN_TARGET));
+	sceGuDisable(GU_DEPTH_TEST);
+	sceGuDisable(GU_ALPHA_TEST);
+	pspCopyLines(band_starty,band_endy,0);
+
+	sceGuTexImage(0,256,256,256,(void*)(0x44000000+SUB_TARGET));
+	sceGuDepthFunc(GU_LESS);
+	sceGuDepthMask(GU_TRUE);
+	sceGuEnable(GU_BLEND);
+	if (twopass||fixaddsub) sceGuEnable(GU_COLOR_TEST);
+	if (fixaddsub) sceGuColorFunc(GU_NOTEQUAL,0,0xFFFFFF);
+
+	FOR_SEGMENT_RUNS(SAME_FIXED|SAME_MAINWINDOW|SAME_SUBWINDOW)
+		pspBlendLines(&RasterSegments [first],RasterSegments [first].StartY,RasterSegments [next-1].EndY,twopass);
+
+	sceGuDisable(GU_BLEND);
+	if (twopass||fixaddsub) sceGuDisable(GU_COLOR_TEST);
+	sceGuTexMode(GU_PSM_T8,0,0,0); //8bit texture
+	sceGuEnable(GU_ALPHA_TEST);
+	sceGuEnable(GU_DEPTH_TEST);
+	sceGuDepthFunc(GU_GREATER);
+	sceGuDepthMask(GU_FALSE);
+
+	// Main screen, layers that are not blended
+	rendering_beware_fix16=0;
+	pspRenderScreen (GPUPack.GFX.Screen, false,SUB_SCREEN_DEPTH,2);
+
+	endRendering();
+
+	for (int i=0;i<RasterSegmentCount;i++)
+		key_colours [RasterSegments [i].Fixed>>3]=0;
+}
+
+static void pspRenderPlain () {
+	rendering_beware_fix16=0;
+	initRendering();
+
+	sceGuDrawBufferList(GU_PSM_5551,(void*)FINAL_TARGET,256);
+	sceGuTexMode(GU_PSM_T8,0,0,0); //8bit texture
+
+	sceGuClearDepth(0);
+	pspClearLines(band_starty,band_endy,GU_DEPTH_BUFFER_BIT);
+
+	FOR_SEGMENT_RUNS(SAME_BACKDROP|SAME_MAINWINDOW) {
+		const struct RasterSegment *seg=&RasterSegments [first];
+		const struct ClipDataPSP *clip=&RasterClips [seg->Clip][0];
+		int endy=RasterSegments [next-1].EndY;
+
+		if (clip->Count [5]) {
+			sceGuClearColor(0);
+			pspClearLines(seg->StartY,endy,GU_COLOR_BUFFER_BIT);
 		}
-	}	
-	
+		sceGuClearColor(pspColour32(seg->Backdrop));
+		pspClearWindow(clip,seg->StartY,endy,GU_COLOR_BUFFER_BIT);
+	}
+	sceGuScissor(0,band_starty,256,band_endy+1);
 
-  IPPU.PreviousLine = IPPU.CurrentLine;
+	if (os9x_easy) {
+		pspRenderScreen (GPUPack.GFX.Screen, true, SUB_SCREEN_DEPTH,0);
+		pspRenderScreen (GPUPack.GFX.Screen, false, MAIN_SCREEN_DEPTH,0);
+	} else {
+		pspRenderScreen (GPUPack.GFX.Screen, false, SUB_SCREEN_DEPTH,0);
+	}
+
+	endRendering();
+}
+
+extern "C" void psp_log_boot_stage(const char *stage);
+
+// Draws RasterSegments, which cover GPUPack.GFX.StartY to EndY.
+void pspS9xUpdateScreen (){
+	static bool logged_psp = false;
+
+	if (RasterSegmentCount==0) return;
+
+	render_timestamp++;
+	band_starty=RasterSegments [0].StartY;
+	band_endy=RasterSegments [RasterSegmentCount-1].EndY;
+	GPUPack.GFX.StartY=band_starty;
+	GPUPack.GFX.EndY=band_endy;
+
+	if (tile_cache_reset) tile_reset_cache();
+	else tile_resetask=0;
+
+	if (GPUPack.GFX.Pseudo)	{
+		GPUPack.GFX.r2131 = 0x5f;
+		GPUPack.GFX.r212d = (ROM_GLOBAL [0x212c] ^ ROM_GLOBAL [0x212d]) & 15;
+		GPUPack.GFX.r212c &= ~GPUPack.GFX.r212d;
+		GPUPack.GFX.r2130 |= 2;
+	}
+
+	if (!os9x_easy && ADD_OR_SUB_ON_ANYTHING && pspColourMathVisible()) {
+		if (!logged_psp) psp_log_boot_stage("Psp_Transp_Init\n");
+		pspSelectAddSubMode ();
+		pspRenderBlended ();
+		if (!logged_psp) psp_log_boot_stage("Psp_Transp_Done\n");
+	} else {
+		if (!logged_psp) psp_log_boot_stage("Psp_NoTransp_Init\n");
+		pspRenderPlain ();
+		if (!logged_psp) psp_log_boot_stage("Psp_NoTransp_Done\n");
+	}
+	logged_psp = true;
+}
+
+// Forced blanking: GPUPack.GFX.StartY to EndY are black.
+void pspS9xBlankScreen () {
+	sceGuStart(GU_DIRECT,list);
+	sceGuDrawBufferList(GU_PSM_5551,(void*)FINAL_TARGET,256);
+	sceGuClearColor(0);
+	pspClearLines(GPUPack.GFX.StartY,GPUPack.GFX.EndY,GU_COLOR_BUFFER_BIT);
+	endRendering();
 }
 #if 1
 void pspDrawBackgroundOffset (uint32 BGMode, uint32 bg, uint8 Z1, uint8 Z2)
@@ -1925,16 +1815,12 @@ void pspDrawBackgroundOffset (uint32 BGMode, uint32 bg, uint8 Z1, uint8 Z2)
 			last_palette=GPUPack.BG.DirectColourMode;
 			clut = (u16*)NO_CPU_CACHE(&clut256[0]);
 			memcpy(clut,GPUPack.GFX.ScreenColors,256*2);			
-			if (rendering_beware_fix16)
-			for (int i=0;i<256;i++) {
-				if (clut[i]==fixedcol16) clut[i]^=1<<10; //swap blue 1st bit
-			}
-			clut[0]|=0x8000;
+	pspFilterClut(clut);
   		sceGuClutLoad(256/16,clut);			
 	}
   
   //bg is 32x30 tile but needs more in case of clipping or scroll changing every line
-	int num_vert=((GPUPack.GFX.EndY-GPUPack.GFX.StartY+1)+2)*(256/8+6);			
+	int num_vert=(GPUPack.GFX.EndY-GPUPack.GFX.StartY+1)*TILES_PER_LINE;			
   if (!(vertices[current_bitshift]=(struct Vertex*)sceGuGetMemory(num_vert*2* sizeof(struct Vertex)))){
   	debug_log("not enough vertices!");
   	return;
@@ -2281,7 +2167,7 @@ static void pspLoadMode7Clut (const uint16 *colors, int index_mask, int mask, in
 	for (int i=0;i<256;i++) {
 		int index=i&index_mask;
 		u16 col=colors[index];
-		if (rendering_beware_fix16 && col==fixedcol16) col^=1<<10; //swap blue 1st bit
+		if (rendering_beware_fix16) col=pspAvoidKeyColour(col);
 		if (!index || (i&mask)!=value) col|=0x8000;
 		c[i]=col;
 	}
@@ -2316,10 +2202,8 @@ static void pspDrawMode7Sprites (int bg, int z)
 		sceGuDrawArray(GU_SPRITES,GU_TEXTURE_16BIT|GU_VERTEX_16BIT|GU_TRANSFORM_2D,p-v,0,v);
 }
 
-static void pspDrawMode7 (int bg, uint8 D)
+static void pspDrawMode7 (bool8 sub, int bg, uint8 D)
 {
-	if (GPUPack.GFX.EndY < GPUPack.GFX.StartY) return;
-
 	struct M7Params params;
 	bool mosaic=PPUPack.PPU.BGMosaic [bg] && PPUPack.PPU.Mosaic > 1;
 
@@ -2348,15 +2232,15 @@ static void pspDrawMode7 (int bg, uint8 D)
 	// Depths as in the software renderer; sprites are at 4, 8, 12 and 16.
 	if (bg==1) {
 		pspLoadMode7Clut (IPPU.ScreenColors,0x7f,0x80,0x00);
-		pspDrawMode7Sprites (bg,D+3);
+		FOR_LAYER_RUNS(sub,bg) pspDrawMode7Sprites (bg,D+3);
 		pspLoadMode7Clut (IPPU.ScreenColors,0x7f,0x80,0x80);
-		pspDrawMode7Sprites (bg,D+11);
+		FOR_LAYER_RUNS(sub,bg) pspDrawMode7Sprites (bg,D+11);
 	} else if (GPUPack.GFX.r2130 & 1) {
 		if (IPPU.DirectColourMapsNeedRebuild) S9xBuildDirectColourMaps ();
 		pspLoadMode7Clut (DirectColourMaps [0],0xff,0,0);
-		pspDrawMode7Sprites (bg,D+7);
+		FOR_LAYER_RUNS(sub,bg) pspDrawMode7Sprites (bg,D+7);
 	} else {
-		pspDrawMode7Sprites (bg,D+7);
+		FOR_LAYER_RUNS(sub,bg) pspDrawMode7Sprites (bg,D+7);
 		return;
 	}
 	// Back to the shared palette, which the sprites expect.
