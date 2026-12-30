@@ -51,6 +51,7 @@
 #include "apu.h"
 #include "cheats.h"
 #include "tile_psp.h"
+#include "psp/prof.h"
 
 #define VRAM Memory.VRAM
 #define ROM_GLOBAL Memory.FillRAM
@@ -275,7 +276,9 @@ void initRendering(){
 
 void endRendering(){
 	sceGuFinish();
+	int prof = prof_enter(PROF_GE);
 	sceGuSync(0,0);
+	prof_leave(prof);
 }
 
 void waitRendering() {

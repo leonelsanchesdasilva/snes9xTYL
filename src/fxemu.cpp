@@ -8,6 +8,9 @@
 #include "memmap.h"
 #include "fxinst.h"
 #include "fxemu.h"
+#ifdef __PSP__
+#include "psp/prof.h"
+#endif
 
 static void FxReset (struct FxInfo_s *);
 static void fx_readRegisterSpace (void);
@@ -147,6 +150,9 @@ void S9xSuperFXExec (void)
 {
 	if ((Memory.FillRAM[0x3000 + GSU_SFR] & FLG_G) && (Memory.FillRAM[0x3000 + GSU_SCMR] & 0x18) != 0)
 	{
+	#ifdef __PSP__
+		ProfScope prof(PROF_GSU);
+	#endif
         int	cs = Memory.FillRAM[0x3000 + GSU_CLSR] & 1;
 
 		if (GSU.bCycleMode)

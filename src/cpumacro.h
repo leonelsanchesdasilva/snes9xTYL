@@ -95,6 +95,15 @@ static void Op##OP (void) \
 #define mOPM(OP, ADDR, WRAP, FUNC) \
 mOPC(OP, Memory, ADDR, WRAP, FUNC)
 
+// Taken branch 2 to 10 bytes backwards: maybe a loop polling memory.
+#ifdef SA1_OPCODES
+#define CHECK_IDLE_LOOP(TARGET)
+#else
+#define CHECK_IDLE_LOOP(TARGET) \
+	if ((uint32) (Registers.PCw - (TARGET)) - 2 <= 8) \
+		S9xCheckIdleLoop(TARGET)
+#endif
+
 #define bOP(OP, REL, COND, CHK, E) \
 static void Op##OP (void) \
 { \
@@ -109,15 +118,7 @@ static void Op##OP (void) \
 			S9xSetPCBase(ICPU.ShiftedPB + newPC.W); \
 		else \
 		{ \
-			if (CPU.WaitAddress && newPC.W < Registers.PCw && \
-				CPU.WaitAddress >= CPU.PCBase + newPC.W && \
-				CPU.WaitAddress <= CPU.PCBase + Registers.PCw && \
-				!CPU.NMIPending && !CPU.IRQLine && !CPU.IRQTransition && \
-				CPU.NextEvent > CPU.Cycles) \
-			{ \
-				CPU.WaitAddress = NULL; \
-				CPU.Cycles = CPU.NextEvent; \
-			} \
+			CHECK_IDLE_LOOP(newPC.W); \
 			Registers.PCw = newPC.W; \
 		} \
 	} \

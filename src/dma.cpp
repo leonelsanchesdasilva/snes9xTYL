@@ -10,6 +10,9 @@
 #include "apu/apu.h"
 #include "sdd1emu.h"
 #include "spc7110emu.h"
+#ifdef __PSP__
+#include "psp/prof.h"
+#endif
 #ifdef DEBUGGER
 #include "missing.h"
 #endif
@@ -51,6 +54,9 @@ static inline bool8 addCyclesInDMA (uint8 dma_channel)
 
 bool8 S9xDoDMA (uint8 Channel)
 {
+#ifdef __PSP__
+	ProfScope prof(PROF_DMA);
+#endif
 	CPU.InDMA = TRUE;
     CPU.InDMAorHDMA = TRUE;
 	CPU.CurrentDMAorHDMAChannel = Channel;

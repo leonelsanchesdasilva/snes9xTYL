@@ -26,9 +26,7 @@ extern void pspS9xUpdateScreen (void);
 extern void pspS9xUpdateScreenFix (void);
 extern "C" void psp_log_boot_stage(const char *stage);
 extern "C" void pgFillAllvram(unsigned long color);
-extern uint32 g_prof_gu_us, g_prof_gu_calls;
-extern int os9x_showfps;
-extern "C" unsigned int sceKernelGetSystemTimeLow(void);
+#include "psp/prof.h"
 void S9xSetupOBJ (void);
 #endif
 
@@ -248,8 +246,14 @@ void S9xStartScreenRefresh (void)
 		PPU.RecomputeClipWindows = TRUE;
 		IPPU.PreviousLine = IPPU.CurrentLine = 0;
 
-		memset(GFX.ZBuffer, 0, GFX.ScreenSize);
-		memset(GFX.SubZBuffer, 0, GFX.ScreenSize);
+	#ifdef __PSP__
+		// The GU renderer has its own depth buffer in VRAM.
+		if (os9x_softrendering < 2)
+	#endif
+		{
+			memset(GFX.ZBuffer, 0, GFX.ScreenSize);
+			memset(GFX.SubZBuffer, 0, GFX.ScreenSize);
+		}
 	}
 
 	if (++IPPU.FrameCount == (uint32)Memory.ROMFramesPerSecond)
@@ -652,17 +656,15 @@ void S9xUpdateScreen (void)
 			{
 				logged_nonblank = true;
 				psp_log_boot_stage("FirstNonBlank_GU\n");
-				uint32 t0 = os9x_showfps ? sceKernelGetSystemTimeLow() : 0;
 				pspS9xUpdateScreen();
-				if (os9x_showfps) { g_prof_gu_us += sceKernelGetSystemTimeLow() - t0; g_prof_gu_calls++; }
 				psp_log_boot_stage("FirstNonBlank_Done\n");
 				pgFillAllvram(0);
 			}
 			else
 			{
-				uint32 t0 = os9x_showfps ? sceKernelGetSystemTimeLow() : 0;
+				ProfScope prof(PROF_GU);
+				g_prof_gu_calls++;
 				pspS9xUpdateScreen();
-				if (os9x_showfps) { g_prof_gu_us += sceKernelGetSystemTimeLow() - t0; g_prof_gu_calls++; }
 			}
 			IPPU.PreviousLine = IPPU.CurrentLine;
 			return;

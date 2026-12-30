@@ -92,6 +92,7 @@
 #include <ctype.h>
 #include <string.h>
 #include "snes9x.h"
+#include "prof.h"
 #include "fxemu.h"
 #include "memmap.h"
 #include "debug.h"
@@ -1746,9 +1747,11 @@ void S9xSyncSpeed()
 		  	//too fast,
 		  	//wait to sync
 		  	waited = (now.tv_sec - next1.tv_sec) * 1000000 + now.tv_usec - next1.tv_usec;
+		  	int prof = prof_enter(PROF_WAIT);
 		  	while ( timercmp( &next1, &now, > ) ){
 					sceKernelLibcGettimeofday( &now, 0 );
 		  	}
+		  	prof_leave(prof);
 		  }
 		}
 
@@ -1827,20 +1830,23 @@ const char *S9xGetSaveFilename( const char *e ) {
 ////////////////////////////////////////////////////////////////////////////////////////
 //
 ////////////////////////////////////////////////////////////////////////////////////////
-uint32 g_prof_gu_us = 0;
-uint32 g_prof_gu_calls = 0;
-uint32 g_prof_blit_us = 0;
-uint32 g_prof_apu_us = 0;
-static uint32 s_prof_frame_t0 = 0;
+unsigned int g_prof_us[PROF_COUNT];
+unsigned int g_prof_last;
+int g_prof_cur = PROF_CPU;
+unsigned int g_prof_gu_calls;
+unsigned int g_prof_idle_cycles;
+
+// Start a fresh window; also keeps menu time out of the averages.
+static void prof_reset() {
+	memset(g_prof_us, 0, sizeof(g_prof_us));
+	g_prof_gu_calls = 0;
+	g_prof_idle_cycles = 0;
+	g_prof_cur = PROF_CPU;
+	g_prof_last = sceKernelGetSystemTimeLow();
+}
 
 bool8 S9xInitUpdate() {
 	os9x_renderingpass=0;
-	if (os9x_showfps) {
-		s_prof_frame_t0 = sceKernelGetSystemTimeLow();
-		g_prof_gu_us = 0;
-		g_prof_gu_calls = 0;
-		g_prof_apu_us = 0;
-	}
 
 	clear_boot_stage();
 
@@ -1874,6 +1880,9 @@ static void resync_var(){
 
 		sceKernelLibcGettimeofday( &s_tvStart, 0 );
 		os9x_autosavetimer_tv=s_tvStart;
+		s_iFrame = 0;
+		s_iFrameReal = 0;
+		prof_reset();
 
 		//reset timer for synchro stuff
 		next1.tv_sec = next1.tv_usec = 0;
@@ -2067,7 +2076,7 @@ bool8 S9xDeinitUpdate (int Width, int Height) {
 
 	clear_boot_stage();
 
-	uint32 t_blit0 = os9x_showfps ? sceKernelGetSystemTimeLow() : 0;
+	int prof_blit = prof_enter(PROF_GU);
 	if (os9x_softrendering>=2) {
 		switch (os9x_render) {
 			case 0:
@@ -2112,38 +2121,49 @@ bool8 S9xDeinitUpdate (int Width, int Height) {
 		}
 	}
 
+	prof_leave(prof_blit);
+
 	if (os9x_showfps) {
-		g_prof_blit_us = sceKernelGetSystemTimeLow() - t_blit0;
 		static int fps_emu = 0, fps_ren = 0;
-		static uint32 disp_tot = 0, disp_gu = 0, disp_gc = 0, disp_apu = 0;
+		static char lines[PROF_COUNT + 3][8];
+		int prof = prof_enter(PROF_OVERLAY);
 		SceKernelTimeval fps_now;
 		s_iFrameReal++;
 		sceKernelLibcGettimeofday(&fps_now, 0);
 		unsigned long long fps_diff = (unsigned long long)(fps_now.tv_sec - s_tvStart.tv_sec) * 1000000ULL + fps_now.tv_usec - s_tvStart.tv_usec;
-		if (fps_diff >= 1000000ULL) {
+		if (fps_diff >= 1000000ULL && s_iFrame > 0) {
+			// Averages over the whole window, in ms per emulated frame.
+			static const char names[PROF_COUNT + 1] = "CXDGSAVO";
+			unsigned int frames = s_iFrame;
+			unsigned int tenths = (unsigned int)(fps_diff / (100 * frames));
 			fps_emu = (int)((unsigned long long)s_iFrame * 1000000ULL / fps_diff);
 			fps_ren = (int)((unsigned long long)s_iFrameReal * 1000000ULL / fps_diff);
-			disp_tot = (sceKernelGetSystemTimeLow() - s_prof_frame_t0) / 1000;
-			disp_gu = g_prof_gu_us / 1000;
-			disp_gc = g_prof_gu_calls;
-			disp_apu = g_prof_apu_us / 1000;
+			snprintf(lines[0], sizeof(lines[0]), "T:%3u.%u", (tenths / 10) % 1000, tenths % 10);
+			for (int b = 0; b < PROF_COUNT; b++) {
+				tenths = g_prof_us[b] / (100 * frames);
+				snprintf(lines[b + 1], sizeof(lines[0]), "%c:%3u.%u", names[b], (tenths / 10) % 1000, tenths % 10);
+				g_prof_us[b] = 0;
+			}
+			// GU passes per frame, and share of SNES time skipped as idle.
+			tenths = g_prof_gu_calls * 10 / frames;
+			snprintf(lines[PROF_COUNT + 1], sizeof(lines[0]), "N:%3u.%u", (tenths / 10) % 1000, tenths % 10);
+			unsigned int idle = (unsigned int)((unsigned long long)g_prof_idle_cycles * 100 /
+				((unsigned long long)frames * Timings.H_Max_Master * Timings.V_Max_Master));
+			snprintf(lines[PROF_COUNT + 2], sizeof(lines[0]), "I:%4u%%", idle % 1000);
+			g_prof_gu_calls = 0;
+			g_prof_idle_cycles = 0;
 			s_tvStart = fps_now;
 			s_iFrame = 0;
 			s_iFrameReal = 0;
 		}
-		char fps_buf[32];
+		char fps_buf[16];
 		snprintf(fps_buf, sizeof(fps_buf), "%3dFPS", fps_emu);
 		pgPrintAllBG(CMAX_X - 7, 0, 0xffff, fps_buf);
 		snprintf(fps_buf, sizeof(fps_buf), "%3dfps", fps_ren);
 		pgPrintAllBG(CMAX_X - 7, 1, 0xffff, fps_buf);
-		snprintf(fps_buf, sizeof(fps_buf), "T:%03u", (unsigned)disp_tot);
-		pgPrintAllBG(CMAX_X - 7, 2, 0xffff, fps_buf);
-		snprintf(fps_buf, sizeof(fps_buf), "G:%03u", (unsigned)disp_gu);
-		pgPrintAllBG(CMAX_X - 7, 3, 0xffff, fps_buf);
-		snprintf(fps_buf, sizeof(fps_buf), "N:%03u", (unsigned)disp_gc);
-		pgPrintAllBG(CMAX_X - 7, 4, 0xffff, fps_buf);
-		snprintf(fps_buf, sizeof(fps_buf), "A:%03u", (unsigned)disp_apu);
-		pgPrintAllBG(CMAX_X - 7, 5, 0xffff, fps_buf);
+		for (int l = 0; l < PROF_COUNT + 3; l++)
+			pgPrintAllBG(CMAX_X - 7, 2 + l, 0xffff, lines[l]);
+		prof_leave(prof);
 	}
 
 	if (g_boot_stage_active && g_boot_stage_frame == 1)

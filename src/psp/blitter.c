@@ -1,6 +1,7 @@
 #include "psp.h"
 
 #include "tile_psp.h"
+#include "prof.h"
 
 /*extern "C" */long pg_drawframe;
 
@@ -154,8 +155,14 @@ void guDrawBuffer(u16* video_buffer,int src_w,int src_h,int src_pitch,int dst_w,
   
       
   sceGuFinish();
+  int prof = prof_enter(PROF_GE);
   sceGuSync(0,0);
-  if (os9x_vsync) sceDisplayWaitVblankStart();
+  prof_leave(prof);
+  if (os9x_vsync) {
+    prof = prof_enter(PROF_WAIT);
+    sceDisplayWaitVblankStart();
+    prof_leave(prof);
+  }
   sceGuSwapBuffers();
   swap_buf^=1;
 	pg_drawframe=swap_buf^1;

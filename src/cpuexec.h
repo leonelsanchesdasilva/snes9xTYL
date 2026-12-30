@@ -47,6 +47,8 @@ void S9xMainLoop (void);
 void S9xReset (void);
 void S9xSoftReset (void);
 void S9xDoHEventProcessing (void);
+void S9xSkipToNextEvent (void);
+void S9xCheckIdleLoop (uint16 target);
 
 static inline void S9xUnpackStatus (void)
 {

@@ -1672,8 +1672,6 @@ uint8 S9xGetCPU (uint16 Address)
 		switch (Address)
 		{
 			case 0x4210: // RDNMI
-				if (CPU.PCBase)
-					CPU.WaitAddress = CPU.PCBase + Registers.PCw;
 				byte = Memory.FillRAM[0x4210];
 				Memory.FillRAM[0x4210] = Model->_5A22;
 				return ((byte & 0x80) | (OpenBus & 0x70) | Model->_5A22);
@@ -1699,8 +1697,6 @@ uint8 S9xGetCPU (uint16 Address)
 				return (byte | (OpenBus & 0x7f));
 
 			case 0x4212: // HVBJOY
-				if (CPU.PCBase)
-					CPU.WaitAddress = CPU.PCBase + Registers.PCw;
 				return (REGISTER_4212() | (OpenBus & 0x3e));
 
 			case 0x4213: // RDIO

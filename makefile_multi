@@ -14,7 +14,7 @@ endif
 INCDIR = $(SRC_DIR) $(SRC_DIR)/psp $(SRC_DIR)/psp/me $(SRC_DIR)/psp/openspc++ $(SRC_DIR)/psp/adhoc $(SRC_DIR)/danzeff
 
 CFLAGS = -march=allegrex -O2 -G0 -Wall -pipe -fcommon \
-	-fsingle-precision-constant -ffunction-sections \
+	-fsingle-precision-constant -ffunction-sections -MMD -MP \
 	-DFW3X -DPSP -D__PSP__ -DHAVE_STDINT_H -DHAVE_STRINGS_H -DIOAPI_NO_64 -DEMUNAME_VERSION="\"$(EMUNAME_VERSION)\""
 LDFLAGS = -fwhole-program
 
@@ -129,6 +129,8 @@ $(OUT_DIR)/%.o: $(SRC_DIR)/%.S
 $(OUT_DIR)/%.o: $(SRC_DIR)/%.s
 	@mkdir -p $(dir $@)
 	$(CC) $(ASFLAGS) -c $< -o $@
+
+-include $(OBJS:.o=.d)
 
 $(RELEASE_DIR)/mediaengine.prx:
 	$(MAKE) -C $(SRC_DIR)/psp/mediaengineprx
