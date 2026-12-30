@@ -52,6 +52,7 @@
 #include "cheats.h"
 #include "tile_psp.h"
 #include "psp/prof.h"
+#include "mode7_psp.h"
 
 #define VRAM Memory.VRAM
 #define ROM_GLOBAL Memory.FillRAM
@@ -63,6 +64,7 @@
 #define M8 19
 
 void ComputeClipWindows ();
+static void pspDrawMode7 (int bg, uint8 D);
 extern int os9x_BG0,os9x_BG1,os9x_BG2,os9x_BG3,os9x_OBJ,os9x_easy,os9x_fastsprite;
 extern int os9x_render;
 
@@ -112,7 +114,6 @@ extern struct SBG BG;
 extern struct SLineData LineData[240];
 extern struct SLineMatrixData LineMatrixData [240];
 
-extern uint8  Mode7Depths [2];
 
 #define ON_MAIN(N) \
 (GPUPack.GFX.r212c & (1 << (N)) && \
@@ -1477,60 +1478,11 @@ void pspRenderScreen (uint8 *Screen, bool8 sub, uint8 D, uint8 drawmode)
 
 	    pspDrawOBJS (!sub, D,drawmode);
 	}
-	if ((BG0 || ((ROM_GLOBAL [0x2133] & 0x40) && BG1)))//&&os9x_BG0)
-	{
-	    int bg;
-
-	    if (ROM_GLOBAL [0x2133] & 0x40)
-	    {
-		GPUPack.GFX.Mode7Mask = 0x7f;
-		GPUPack.GFX.Mode7PriorityMask = 0x80;
-		Mode7Depths [0] = 5 + D;
-		Mode7Depths [1] = 9 + D;
-		bg = 1;
-	    }
-	    else
-	    {
-		GPUPack.GFX.Mode7Mask = 0xff;
-		GPUPack.GFX.Mode7PriorityMask = 0;
-		Mode7Depths [0] = 5 + D;
-		Mode7Depths [1] = 5 + D;
-		bg = 0;
-	    }
-		void pspDrawBGMode7Background16 (uint8 *Screen, int bg);
-		pspDrawBGMode7Background16 (Screen, bg);
-	    /*if (sub || !SUB_OR_ADD(0))
-	    {
-
-		    pspDrawBGMode7Background16 (Screen, bg);
-	    }
-	    else
-	    {
-		if (GPUPack.GFX.r2131 & 0x80)
-		{
-		    if (GPUPack.GFX.r2131 & 0x40)
-		    {
-			    pspDrawBGMode7Background16Sub1_2 (Screen, bg);
-		    }
-		    else
-		    {
-			    pspDrawBGMode7Background16Sub (Screen, bg);
-		    }
-		}
-		else
-		{
-		    if (GPUPack.GFX.r2131 & 0x40)
-		    {
-			    pspDrawBGMode7Background16Add1_2 (Screen, bg);
-		    }
-		    else
-		    {
-
-			    pspDrawBGMode7Background16Add (Screen, bg);
-		    }
-		}
-	    }*/
-	}
+	if (BG0 && TO_DRAW(0))
+	    pspDrawMode7 (0, D);
+	// EXTBG: the same pixels again as BG2, with bit 7 as the priority.
+	if ((ROM_GLOBAL [0x2133] & 0x40) && BG1 && TO_DRAW(1))
+	    pspDrawMode7 (1, D);
 #endif
     }
 #undef TO_DRAW    
@@ -2313,305 +2265,100 @@ void pspDrawBackgroundOffset (uint32 BGMode, uint32 bg, uint8 Z1, uint8 Z2)
 }
 #endif
 
-#if 1
-void pspDrawBGMode7Background16 (uint8 *Screen, int bg)
+// BG1 and BG2 normally share one converted buffer. They only differ when the
+// mosaic is enabled for one of them, and the GE may still be reading the first.
+static uint8 __attribute__((aligned(64))) m7_buffer [2][M7_BUF_WIDTH * SNES_HEIGHT_EXTENDED];
+static int m7_buffer_timestamp [2] = { -1, -1 };
+
+// Loads a CLUT made from colors[i & 127] for the entries whose index matches
+// (i & mask) == value; the rest, and colour 0, are transparent.
+static void pspLoadMode7Clut (const uint16 *colors, int index_mask, int mask, int value)
 {
-#if 1
-	struct Vertex2
-	{
-		unsigned short color;
-		short x, y, z;
-	};
-	struct Vertex2* vertices = (struct Vertex2*)sceGuGetMemory(256 * sizeof(struct Vertex2));
-	uint8* vp=VRAM+1;
-	for(int y=0;y<256;y++)
-	{
-		for (int x = 0;x<256;x++)
-		{
-			vertices[x].x=x;vertices[x].y=y;vertices[x].z=Mode7Depths[0];
-			vertices[x].color=IPPU.ScreenColors[vp[x]];
-		}
-		sceGuDrawArray(GU_POINTS/*GU_SPRITES*/,GU_VERTEX_16BIT|GU_TRANSFORM_2D|GU_COLOR_5551 ,256,0,vertices);	
-		vp+=256;
+	// 16-byte aligned, uncached, and private to this draw: the GE is already
+	// running the list, so the shared CLUT must not be rewritten under it.
+	u16 *c = (u16*)(((u32)sceGuGetMemory(256*2+16)+15)&~15);
+
+	for (int i=0;i<256;i++) {
+		int index=i&index_mask;
+		u16 col=colors[index];
+		if (rendering_beware_fix16 && col==fixedcol16) col^=1<<10; //swap blue 1st bit
+		if (!index || (i&mask)!=value) col|=0x8000;
+		c[i]=col;
 	}
-#elif 0
-	u16* video_buffer=(u16*)(0x04000000 + VRAM /*+ 1*/);
-	int src_w=256;
-	int src_h=256;//PPUPack.PPU.ScreenHeight;
-	int src_pitch=256;
-	int dst_w=256;
-	int dst_h=PPUPack.PPU.ScreenHeight;
-  unsigned int j,cx,cy;
-  struct Vertex* vertices,*vertices_ptr;
-  //sceGuStart(GU_DIRECT,list);
-  const int SLICE_SIZE = 64;
-  
-  /*sceGuOffset(2048 - (480/2),2048 - (272/2));
-	sceGuViewport(2048,2048,480,272);*/
-    		
-	//sceGuTexFunc(GU_TFX_REPLACE,GU_TCC_RGB);
-  
-  //sceGuDrawBufferList(GU_PSM_5551,(void*)(512*272*2*swap_buf),512);
-  //sceGuEnable(GU_SCISSOR_TEST);
-  
-//#ifdef RELEASE
-//  cx=(480-dst_w)/2;
-//  cy=(272-dst_h)/2;
-//#else
-	cx=cy=0;
-//#endif	    
-  //sceGuScissor(cx,cy,cx+dst_w,cy+dst_h);
-  
-      sceKernelDcacheWritebackAll();
-  //sceGuDisable(GU_DEPTH_TEST);
-  //sceGuDisable(GU_ALPHA_TEST);
-
-  //sceGuTexMode(GU_PSM_5551,0,0,0);
-  sceGuTexMode(GU_PSM_T8,0,0,0);
-  sceGuTexImage(0,src_w,src_w,src_pitch,video_buffer);
-
-  //sceGuTexFunc(GU_TFX_REPLACE,0);
-  //if (os9x_smoothing) sceGuTexFilter(GU_LINEAR,GU_LINEAR);
-  //else sceGuTexFilter(GU_NEAREST,GU_NEAREST);
-  //sceGuTexOffset(0,0);
-  //sceGuTexWrap(GU_CLAMP,GU_CLAMP);
-  
-  vertices = (struct Vertex*)sceGuGetMemory(2*(1+src_w/SLICE_SIZE) * sizeof(struct Vertex));    	
-  vertices_ptr=vertices;
-  	
-  for (j = 0; (j+SLICE_SIZE) < src_w; j = j+SLICE_SIZE) {
-    
-    vertices_ptr[0].u = j; vertices_ptr[0].v = 0;        
-    vertices_ptr[0].x = cx+j; vertices_ptr[0].y = cy; vertices_ptr[0].z = Mode7Depths[0];    
-    vertices_ptr[1].u = j+SLICE_SIZE; vertices_ptr[1].v = src_h;
-    vertices_ptr[1].x = cx+(j+SLICE_SIZE); vertices_ptr[1].y = cy+dst_h; vertices_ptr[1].z = Mode7Depths[0];            
-    
-    vertices_ptr+=2;
-  }
-  if (j<src_w){  
-    vertices_ptr[0].u = j; vertices_ptr[0].v = 0;    
-    vertices_ptr[0].x = cx+j; vertices_ptr[0].y = cy; vertices_ptr[0].z = Mode7Depths[0];
-    vertices_ptr[1].u = src_w; vertices_ptr[1].v = src_h;
-    vertices_ptr[1].x = cx+(dst_w); vertices_ptr[1].y = cy+dst_h; vertices_ptr[1].z = Mode7Depths[0];            
-    vertices_ptr+=2;
-  }
-  sceGuDrawArray(GU_SPRITES,GU_TEXTURE_16BIT|GU_VERTEX_16BIT|GU_TRANSFORM_2D,vertices_ptr-vertices,0,vertices);	
-#else
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-   uint8 *VRAM1 = VRAM + 1; 
-    if (GPUPack.GFX.r2130 & 1) 
-    { 
-	if (IPPU.DirectColourMapsNeedRebuild) 
-	    S9xBuildDirectColourMaps (); 
-	GPUPack.GFX.ScreenColors = DirectColourMaps [0]; 
-    } 
-    else 
-	GPUPack.GFX.ScreenColors = IPPU.ScreenColors; 
-
-    int aa, cc; 
-    int dir; 
-    int startx, endx; 
-    uint32 Left = 0; 
-    uint32 Right = 256; 
-    uint32 ClipCount = GPUPack.GFX.pCurrentClip->Count [bg]; 
-
-    if (!ClipCount) 
-	ClipCount = 1; 
-
-    Screen += GPUPack.GFX.StartY * GPUPack.GFX.Pitch; 
-    uint8 *Depth = GPUPack.GFX.DB + GPUPack.GFX.StartY * GPUPack.GFX.PPL; 
-    struct SLineMatrixData *l = &LineMatrixData [GPUPack.GFX.StartY]; 
-
-    //for (int Y = GPUPack.GFX.StartY; Y <= endy; Y += Lines)
-	for (uint32 Line = GPUPack.GFX.StartY; Line <= GPUPack.GFX.EndY; Line++, Screen += GPUPack.GFX.Pitch, Depth += GPUPack.GFX.PPL, l++) 
-    { 
-	int yy; 
-
-	int32 HOffset = ((int32) LineData [Line].BG[0].HOffset << M7) >> M7; 
-	int32 VOffset = ((int32) LineData [Line].BG[0].VOffset << M7) >> M7; 
-
-	int32 CentreX = ((int32) l->CentreX << M7) >> M7; 
-	int32 CentreY = ((int32) l->CentreY << M7) >> M7; 
-
-	if (PPUPack.PPU.Mode7VFlip) 
-	    yy = 261 - (int) Line; 
-	else 
-	    yy = Line; 
-
-	if (PPUPack.PPU.Mode7Repeat == 0) 
-	    yy += (VOffset - CentreY) % 1023; 
-	else 
-	    yy += VOffset - CentreY; 
-	int BB = l->MatrixB * yy + (CentreX << 8); 
-	int DD = l->MatrixD * yy + (CentreY << 8); 
-
-	for (uint32 clip = 0; clip < ClipCount; clip++) 
-	{ 
-	    if (GPUPack.GFX.pCurrentClip->Count [bg]) 
-	    { 
-		Left = GPUPack.GFX.pCurrentClip->Left [clip][bg]; 
-		Right = GPUPack.GFX.pCurrentClip->Right [clip][bg]; 
-		if (Right <= Left) 
-		    continue; 
-	    } 
-	    uint16 *p = (uint16 *) Screen + Left; 
-	    uint8 *d = Depth + Left; 
-
-	    if (PPUPack.PPU.Mode7HFlip) 
-	    { 
-		startx = Right - 1; 
-		endx = Left - 1; 
-		dir = -1; 
-		aa = -l->MatrixA; 
-		cc = -l->MatrixC; 
-	    } 
-	    else 
-	    { 
-		startx = Left; 
-		endx = Right; 
-		dir = 1; 
-		aa = l->MatrixA; 
-		cc = l->MatrixC; 
-	    } 
-	    int xx; 
-	    if (PPUPack.PPU.Mode7Repeat == 0) 
-		xx = startx + (HOffset - CentreX) % 1023; 
-	    else 
-		xx = startx + HOffset - CentreX; 
-	    int AA = l->MatrixA * xx; 
-	    int CC = l->MatrixC * xx; 
-		AA += BB;
-		CC += DD;
-		
-	    if (!PPUPack.PPU.Mode7Repeat) 
-	    { 
-	    	if (cc == 0) {
-				register uint8* AdrY;
-				register int AdrY2;
-				int Y = CC>>4; AdrY = &VRAM[((Y & 0x3f80) << 1)]; AdrY2 = (Y & 0x70);
-
-				for (int x = startx; x != endx; x += dir, AA += aa, p++, d++) 
-				{ 
-				    int X = (AA >> 7); 
-				    uint8 *TileData = VRAM1 + (AdrY[(X >> 3) & 0xfe] << 7); 
-				    uint32 b = *(TileData + AdrY2 + (X & 14)); 
-				    GPUPack.GFX.Z1 = Mode7Depths [(b & GPUPack.GFX.Mode7PriorityMask) >> 7]; 
-				    if (GPUPack.GFX.Z1 > *d && (b & GPUPack.GFX.Mode7Mask) ) 
-				    { 
-						*p = (FUNC); 
-						*d = GPUPack.GFX.Z1; 
-				    } 
-				} 
-      		} else {
-				for (int x = startx; x != endx; x += dir, AA += aa, CC += cc, p++, d++) 
-				{ 
-				  	int X = AA >> 7;
-				  	int Y = CC >> 4;
-			  		uint8* TileData = VRAM1 + (VRAM[((Y & 0x3f80) << 1) + ((X >> 3) & 0xfe)] << 7); 
-					uint32 b = *(TileData + (Y & 0x70) + (X & 14)); 
-				    GPUPack.GFX.Z1 = Mode7Depths [(b & GPUPack.GFX.Mode7PriorityMask) >> 7]; 
-				    if (GPUPack.GFX.Z1 > *d && (b & GPUPack.GFX.Mode7Mask) ) 
-				    { 
-						*p = (FUNC); 
-						*d = GPUPack.GFX.Z1; 
-				    } 
-				} 
-        	}
-	    } 
-	    else 
-	    { 
-			if (Settings.Dezaemon && PPUPack.PPU.Mode7Repeat == 2) 
-				for (int x = startx; x != endx; x += dir, AA += aa, CC += cc, p++, d++) 
-				{ 
-				    int X = (AA >> 8) & 0x7ff; 
-				    int Y = (CC >> 8) & 0x7ff; 
-		
-				    if (((X | Y) & ~0x3ff) == 0) 
-				    { 
-					uint8 *TileData = VRAM1 + (VRAM[((Y & ~7) << 5) + ((X >> 2) & ~1)] << 7); 
-					uint32 b = *(TileData + ((Y & 7) << 4) + ((X & 7) << 1)); 
-					GPUPack.GFX.Z1 = Mode7Depths [(b & GPUPack.GFX.Mode7PriorityMask) >> 7]; 
-					if (GPUPack.GFX.Z1 > *d && (b & GPUPack.GFX.Mode7Mask) ) 
-					{ 
-					    *p = (FUNC); 
-					    *d = GPUPack.GFX.Z1; 
-					} 
-				    } 
-				    else 
-				    { 
-						if (PPUPack.PPU.Mode7Repeat == 3) 
-						{ 
-						    X = (x + HOffset) & 7; 
-						    Y = (yy + CentreY) & 7; 
-						    uint32 b = *(VRAM1 + ((Y & 7) << 4) + ((X & 7) << 1)); 
-						    GPUPack.GFX.Z1 = Mode7Depths [(b & GPUPack.GFX.Mode7PriorityMask) >> 7]; 
-						    if (GPUPack.GFX.Z1 > *d && (b & GPUPack.GFX.Mode7Mask) ) 
-						    { 
-							*p = (FUNC); 
-							*d = GPUPack.GFX.Z1; 
-						    } 
-						} 
-				    } 
-				} 
-			else
-				for (int x = startx; x != endx; x += dir, AA += aa, CC += cc, p++, d++) 
-				{ 
-				    int X = (AA >> 8); 
-				    int Y = (CC >> 8); 
-		
-				    if (((X | Y) & ~0x3ff) == 0) 
-				    { 
-					uint8 *TileData = VRAM1 + (VRAM[((Y & ~7) << 5) + ((X >> 2) & ~1)] << 7); 
-					uint32 b = *(TileData + ((Y & 7) << 4) + ((X & 7) << 1)); 
-					GPUPack.GFX.Z1 = Mode7Depths [(b & GPUPack.GFX.Mode7PriorityMask) >> 7]; 
-					if (GPUPack.GFX.Z1 > *d && (b & GPUPack.GFX.Mode7Mask) ) 
-					{ 
-					    *p = (FUNC); 
-					    *d = GPUPack.GFX.Z1; 
-					} 
-				    } 
-				    else 
-				    { 
-						if (PPUPack.PPU.Mode7Repeat == 3) 
-						{ 
-						    X = (x + HOffset) & 7; 
-						    Y = (yy + CentreY) & 7; 
-						    uint32 b = *(VRAM1 + ((Y & 7) << 4) + ((X & 7) << 1)); 
-						    GPUPack.GFX.Z1 = Mode7Depths [(b & GPUPack.GFX.Mode7PriorityMask) >> 7]; 
-						    if (GPUPack.GFX.Z1 > *d && (b & GPUPack.GFX.Mode7Mask) ) 
-						    { 
-							*p = (FUNC); 
-							*d = GPUPack.GFX.Z1; 
-						    } 
-						} 
-				    } 
-				} 
-	    } 
-	} 
-    }
-#endif
+	sceGuClutLoad(256/16,c);
 }
-#endif
+
+static void pspDrawMode7Sprites (int bg, int z)
+{
+	int starty=GPUPack.GFX.StartY;
+	int endy=GPUPack.GFX.EndY+1;
+	int count=GPUPack.GFX.pCurrentClip->Count [bg];
+	int clips=count ? count : 1;
+	const int SLICE_SIZE=64; //fits the GE texture cache
+
+	struct Vertex *v=(struct Vertex*)sceGuGetMemory(clips*(256/SLICE_SIZE+1)*2*sizeof(struct Vertex));
+	struct Vertex *p=v;
+
+	for (int c=0;c<clips;c++) {
+		int left=count ? GPUPack.GFX.pCurrentClip->Left [c][bg] : 0;
+		int right=count ? GPUPack.GFX.pCurrentClip->Right [c][bg] : 256;
+
+		while (left<right) {
+			int next=(left&~(SLICE_SIZE-1))+SLICE_SIZE;
+			if (next>right) next=right;
+			p[0].u=left; p[0].v=starty; p[0].x=left; p[0].y=starty; p[0].z=z;
+			p[1].u=next; p[1].v=endy;   p[1].x=next; p[1].y=endy;   p[1].z=z;
+			p+=2;
+			left=next;
+		}
+	}
+	if (p!=v)
+		sceGuDrawArray(GU_SPRITES,GU_TEXTURE_16BIT|GU_VERTEX_16BIT|GU_TRANSFORM_2D,p-v,0,v);
+}
+
+static void pspDrawMode7 (int bg, uint8 D)
+{
+	if (GPUPack.GFX.EndY < GPUPack.GFX.StartY) return;
+
+	struct M7Params params;
+	bool mosaic=PPUPack.PPU.BGMosaic [bg] && PPUPack.PPU.Mosaic > 1;
+
+	params.StartY=GPUPack.GFX.StartY;
+	params.EndY=GPUPack.GFX.EndY;
+	params.HMosaic=mosaic ? PPUPack.PPU.Mosaic : 1;
+	params.VMosaic=(mosaic && PPUPack.PPU.BGMosaic [0]) ? PPUPack.PPU.Mosaic : 1;
+	params.MosaicStart=PPUPack.PPU.MosaicStart;
+	params.HFlip=PPUPack.PPU.Mode7HFlip;
+	params.VFlip=PPUPack.PPU.Mode7VFlip;
+	params.Repeat=PPUPack.PPU.Mode7Repeat;
+
+	// render_timestamp changes on every pspS9xUpdateScreen, and nothing above
+	// can change within one, so the sub and main passes share the conversion.
+	int n=(bg==1 && !PPUPack.PPU.BGMosaic [0] != !PPUPack.PPU.BGMosaic [1] && PPUPack.PPU.Mosaic > 1) ? 1 : 0;
+	if (m7_buffer_timestamp [n]!=render_timestamp) {
+		m7_buffer_timestamp [n]=render_timestamp;
+		m7_convert (m7_buffer [n], VRAM, LineMatrixData, &params);
+		sceKernelDcacheWritebackRange (m7_buffer [n]+params.StartY*M7_BUF_WIDTH,
+			(params.EndY-params.StartY+1)*M7_BUF_WIDTH);
+	}
+
+	sceGuTexImage(0,256,256,M7_BUF_WIDTH,m7_buffer [n]);
+	sceGuTexFlush();
+
+	// Depths as in the software renderer; sprites are at 4, 8, 12 and 16.
+	if (bg==1) {
+		pspLoadMode7Clut (IPPU.ScreenColors,0x7f,0x80,0x00);
+		pspDrawMode7Sprites (bg,D+3);
+		pspLoadMode7Clut (IPPU.ScreenColors,0x7f,0x80,0x80);
+		pspDrawMode7Sprites (bg,D+11);
+	} else if (GPUPack.GFX.r2130 & 1) {
+		if (IPPU.DirectColourMapsNeedRebuild) S9xBuildDirectColourMaps ();
+		pspLoadMode7Clut (DirectColourMaps [0],0xff,0,0);
+		pspDrawMode7Sprites (bg,D+7);
+	} else {
+		pspDrawMode7Sprites (bg,D+7);
+		return;
+	}
+	// Back to the shared palette, which the sprites expect.
+	sceGuClutLoad(256/16,clut);
+}
