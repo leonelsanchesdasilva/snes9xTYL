@@ -98,6 +98,7 @@
 #include "cpuexec.h"
 #include "ppu.h"
 #include "snapshot.h"
+#include "controls.h"
 #ifdef ME_SOUND
 #include "apu.h"
 #include "soundux.h"
@@ -403,6 +404,37 @@ extern "C"{
 ////////////////////////////////////////////////////////////////////////////////////////
 // Check for exiting flag
 ////////////////////////////////////////////////////////////////////////////////////////
+static int s_prev_snespad = 0;
+
+static void psp_init_snes9x_controls(void)
+{
+	static const char *const kBtnNames[12] = {
+		"Joypad1 R", "Joypad1 L", "Joypad1 X", "Joypad1 A",
+		"Joypad1 Right", "Joypad1 Left", "Joypad1 Down", "Joypad1 Up",
+		"Joypad1 Start", "Joypad1 Select", "Joypad1 Y", "Joypad1 B"
+	};
+	S9xUnmapAllControls();
+	S9xSetController(0, CTL_JOYPAD, 0, 0, 0, 0);
+	S9xSetController(1, CTL_JOYPAD, 1, 0, 0, 0);
+	for (int i = 0; i < 12; i++)
+		S9xMapButton((uint32)(i + 1), S9xGetCommandT(kBtnNames[i]), false);
+	s_prev_snespad = 0;
+}
+
+static void psp_sync_snes9x_controls(int pad)
+{
+	int changed = pad ^ s_prev_snespad;
+	if (!changed)
+		return;
+	for (int i = 0; i < 12; i++)
+	{
+		int mask = 0x10 << i;
+		if (changed & mask)
+			S9xReportButton((uint32)(i + 1), (pad & mask) != 0);
+	}
+	s_prev_snespad = pad;
+}
+
 int psp_ExitCheck(){
 	return !g_bLoop;
 }
@@ -443,9 +475,13 @@ static void clear_boot_stage(void)
 		write_boot_stage("Frame3");
 	} else if (g_boot_stage_frame == 10) {
 		write_boot_stage("Frame10");
-	} else if (g_boot_stage_frame == 60) {
-		pgFillAllvram(0);
-		write_boot_stage("Frame60");
+	} else if (g_boot_stage_frame == 60 || g_boot_stage_frame == 90 ||
+	           g_boot_stage_frame == 120 || g_boot_stage_frame == 180 ||
+	           g_boot_stage_frame == 240) {
+		if (g_boot_stage_frame == 60) pgFillAllvram(0);
+		char fmsg[32];
+		snprintf(fmsg, sizeof(fmsg), "Frame%d", g_boot_stage_frame);
+		write_boot_stage(fmsg);
 #ifdef ME_SOUND
 		{
 			char me_dbg[160];
@@ -459,7 +495,7 @@ static void clear_boot_stage(void)
 			psp_log_boot_stage(me_dbg);
 		}
 #endif
-		g_boot_stage_active = false;
+		if (g_boot_stage_frame == 240) g_boot_stage_active = false;
 	}
 }
 
@@ -565,6 +601,7 @@ static void update_pad(){
 
 	os9x_specialaction=os9x_snespad&0xFFFF0000;
 	os9x_snespad&=0xFFFF;
+	psp_sync_snes9x_controls(os9x_snespad);
 
 	// NET STUFF HERE
 	//  Standard PACKET is 8 bytes.
@@ -1874,10 +1911,11 @@ static void after_pause(){
 	//reinit blitter
 	blit_reinit();
 	//invalidate all gfx caches
-	ZeroMemory (IPPU.TileCached [TILE_2BIT], MAX_2BIT_TILES<<1);
-  ZeroMemory (IPPU.TileCached [TILE_4BIT], MAX_4BIT_TILES<<1);
-  ZeroMemory (IPPU.TileCached [TILE_8BIT], MAX_8BIT_TILES<<1);
-  tile_askforreset(-1);
+	if (IPPU.TileCached[TILE_2BIT]) ZeroMemory(IPPU.TileCached[TILE_2BIT], MAX_2BIT_TILES);
+	if (IPPU.TileCached[TILE_4BIT]) ZeroMemory(IPPU.TileCached[TILE_4BIT], MAX_4BIT_TILES);
+	if (IPPU.TileCached[TILE_8BIT]) ZeroMemory(IPPU.TileCached[TILE_8BIT], MAX_8BIT_TILES);
+	tile_askforreset(-1);
+	if (os9x_getnewfile) return;
   //
 	resync_var();
 #ifdef ME_SOUND
@@ -3748,6 +3786,7 @@ static int init_snes_rom() {
 	}
 
 	CPU.Flags = saved_flags;
+	psp_init_snes9x_controls();
 
 	write_boot_stage("S9xGraphicsInit");
 	S9xInitDisplay();
