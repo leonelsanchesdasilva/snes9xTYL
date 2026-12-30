@@ -627,7 +627,11 @@ void S9xUpdateScreen (void)
 #ifdef __PSP__
 		if (os9x_softrendering >= 2)
 		{
-			S9xSetupOBJ();
+			if (IPPU.OBJChanged || IPPU.InterlaceOBJ)
+			{
+				S9xSetupOBJ();
+				IPPU.OBJChanged = FALSE;
+			}
 			GPUPack.GFX.StartY = GFX.StartY;
 			GPUPack.GFX.EndY = GFX.EndY;
 			GPUPack.GFX.FixedColour = GFX.FixedColour;

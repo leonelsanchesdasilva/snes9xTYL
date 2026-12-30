@@ -443,6 +443,7 @@ static int g_boot_stage_frame = 0;
 static int g_boot_log_y = 0;
 extern "C" void psp_log_boot_stage(const char *stage)
 {
+#ifdef PSP_BOOT_STAGE_LOG
 	char tmp_str[256];
 	if (strcmp(stage, "Memory.Init\n") == 0) g_boot_log_y = 0;
 	pgPrintAllBG(0, g_boot_log_y % 34, 0xffff, stage);
@@ -457,6 +458,9 @@ extern "C" void psp_log_boot_stage(const char *stage)
 		sceIoClose(fd);
 	}
 	g_boot_stage_active = true;
+#else
+	(void)stage;
+#endif
 }
 static void write_boot_stage(const char *stage)
 {
@@ -1827,27 +1831,6 @@ bool8 S9xInitUpdate() {
 	os9x_renderingpass=0;
 
 	clear_boot_stage();
-
-	if (os9x_softrendering>=2) {//GU mode
-		sceGuStart(0,list);
-
-
-
-		/* setup view port */
-		//sceGuOffset(2048 - (256/2),2048 - (240/2));
-		//sceGuViewport(2048,2048,256,240);
-		sceGuDrawBufferList(GU_PSM_5551,(void*)(512*272*2*2+256*240*2+2*256*256*2),256);
-
-		/*clear screen */
-		sceGuScissor(0,0,256,os9x_snesheight);
-		sceGuClearColor(0);
-		//sceGuClearDepth(0);
-		sceGuClear(GU_COLOR_BUFFER_BIT/*|GU_DEPTH_BUFFER_BIT*/);
-
-		sceGuFinish();
-  	sceGuSync(0,0);
-
-	}
 
 	if (g_boot_stage_active && g_boot_stage_frame == 1)
 		write_boot_stage("AfterGuDrawBuffer");
