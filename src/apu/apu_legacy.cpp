@@ -4,6 +4,9 @@
 #include "../soundux.h"
 
 extern int os9x_apu_ratio;
+extern int os9x_showfps;
+extern uint32 g_prof_apu_us;
+extern "C" unsigned int sceKernelGetSystemTimeLow(void);
 
 bool8 S9xLegacyInitAPU (void)
 {
@@ -28,7 +31,9 @@ uint8 S9xLegacyAPUReadPort (int port)
 #endif
     if (Settings.APUEnabled)
     {
+        uint32 t0 = os9x_showfps ? sceKernelGetSystemTimeLow() : 0;
         APU_EXECUTE2 ();
+        if (os9x_showfps) g_prof_apu_us += sceKernelGetSystemTimeLow() - t0;
         return ((Uncache_APU_OutPorts) [port & 3]);
     }
     return (0);
@@ -37,7 +42,9 @@ uint8 S9xLegacyAPUReadPort (int port)
 void S9xLegacyAPUWritePort (int port, uint8 byte)
 {
     int apu_ram_write_pos;
+    uint32 t0 = os9x_showfps ? sceKernelGetSystemTimeLow() : 0;
     APU_EXECUTE2 ();
+    if (os9x_showfps) g_prof_apu_us += sceKernelGetSystemTimeLow() - t0;
 #ifdef ME_SOUND
     apu_ram_write_pos = apu_ram_write_cpt2_main++;
     apu_ram_write_log[(apu_ram_write_pos) & 0xFFFF] = ((port & 3) << 8) | byte;

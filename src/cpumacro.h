@@ -108,7 +108,18 @@ static void Op##OP (void) \
 		if ((Registers.PCw & ~MEMMAP_MASK) != (newPC.W & ~MEMMAP_MASK)) \
 			S9xSetPCBase(ICPU.ShiftedPB + newPC.W); \
 		else \
+		{ \
+			if (CPU.WaitAddress && newPC.W < Registers.PCw && \
+				CPU.WaitAddress >= CPU.PCBase + newPC.W && \
+				CPU.WaitAddress <= CPU.PCBase + Registers.PCw && \
+				!CPU.NMIPending && !CPU.IRQLine && !CPU.IRQTransition && \
+				CPU.NextEvent > CPU.Cycles) \
+			{ \
+				CPU.WaitAddress = NULL; \
+				CPU.Cycles = CPU.NextEvent; \
+			} \
 			Registers.PCw = newPC.W; \
+		} \
 	} \
 }
 

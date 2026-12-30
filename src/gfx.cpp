@@ -26,6 +26,9 @@ extern void pspS9xUpdateScreen (void);
 extern void pspS9xUpdateScreenFix (void);
 extern "C" void psp_log_boot_stage(const char *stage);
 extern "C" void pgFillAllvram(unsigned long color);
+extern uint32 g_prof_gu_us, g_prof_gu_calls;
+extern int os9x_showfps;
+extern "C" unsigned int sceKernelGetSystemTimeLow(void);
 void S9xSetupOBJ (void);
 #endif
 
@@ -627,6 +630,8 @@ void S9xUpdateScreen (void)
 #ifdef __PSP__
 		if (os9x_softrendering >= 2)
 		{
+			if (IPPU.CurrentLine < PPU.ScreenHeight && (GFX.EndY - GFX.StartY + 1) < 32)
+				return;
 			if (IPPU.OBJChanged || IPPU.InterlaceOBJ)
 			{
 				S9xSetupOBJ();
@@ -647,13 +652,17 @@ void S9xUpdateScreen (void)
 			{
 				logged_nonblank = true;
 				psp_log_boot_stage("FirstNonBlank_GU\n");
+				uint32 t0 = os9x_showfps ? sceKernelGetSystemTimeLow() : 0;
 				pspS9xUpdateScreen();
+				if (os9x_showfps) { g_prof_gu_us += sceKernelGetSystemTimeLow() - t0; g_prof_gu_calls++; }
 				psp_log_boot_stage("FirstNonBlank_Done\n");
 				pgFillAllvram(0);
 			}
 			else
 			{
+				uint32 t0 = os9x_showfps ? sceKernelGetSystemTimeLow() : 0;
 				pspS9xUpdateScreen();
+				if (os9x_showfps) { g_prof_gu_us += sceKernelGetSystemTimeLow() - t0; g_prof_gu_calls++; }
 			}
 			IPPU.PreviousLine = IPPU.CurrentLine;
 			return;

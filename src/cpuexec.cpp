@@ -137,7 +137,14 @@ void S9xMainLoop (void)
 		}
 		if (CPU.WaitingForInterrupt)
 		{
+#ifdef __PSP__
+			if (CPU.NextEvent > CPU.Cycles)
+				CPU.Cycles = CPU.NextEvent;
+			else
+				CPU.Cycles += ONE_CYCLE;
+#else
 			CPU.Cycles += ONE_CYCLE;
+#endif
 			while (CPU.Cycles >= CPU.NextEvent)
 				S9xDoHEventProcessing();
 		}
@@ -279,7 +286,9 @@ void S9xDoHEventProcessing (void)
 					Timings.NMITriggerPos -= Timings.H_Max;
 				if (Timings.NextIRQTimer != 0x0fffffff)
 					Timings.NextIRQTimer -= Timings.H_Max;
+#ifndef ME_SOUND
 				S9xAPUSetReferenceTime(CPU.Cycles);
+#endif
 
 				PPU.CentreXLatched = false;
 				PPU.CentreYLatched = false;
