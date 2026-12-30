@@ -441,6 +441,7 @@ static void clear_boot_stage(void)
 	if (!g_boot_stage_active) return;
 	g_boot_stage_frame++;
 	if (g_boot_stage_frame == 1) {
+		pgFillAllvram(0);
 		write_boot_stage("Frame1Deinit");
 	} else if (g_boot_stage_frame == 3) {
 		write_boot_stage("Frame3");

@@ -24,6 +24,7 @@ extern int os9x_fastsprite;
 extern void pspS9xUpdateScreen (void);
 extern void pspS9xUpdateScreenFix (void);
 extern "C" void psp_log_boot_stage(const char *stage);
+extern "C" void pgFillAllvram(unsigned long color);
 void S9xSetupOBJ (void);
 #endif
 
@@ -574,6 +575,7 @@ void S9xUpdateScreen (void)
 				else
 					pspS9xUpdateScreen();
 				psp_log_boot_stage("FirstNonBlank_Done\n");
+				pgFillAllvram(0);
 			}
 			else
 			{
