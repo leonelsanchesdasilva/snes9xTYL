@@ -2099,6 +2099,26 @@ bool8 S9xDeinitUpdate (int Width, int Height) {
 		}
 	}
 
+	if (os9x_showfps) {
+		static int fps_emu = 0, fps_ren = 0;
+		SceKernelTimeval fps_now;
+		s_iFrameReal++;
+		sceKernelLibcGettimeofday(&fps_now, 0);
+		unsigned long long fps_diff = (unsigned long long)(fps_now.tv_sec - s_tvStart.tv_sec) * 1000000ULL + fps_now.tv_usec - s_tvStart.tv_usec;
+		if (fps_diff >= 1000000ULL) {
+			fps_emu = (int)((unsigned long long)s_iFrame * 1000000ULL / fps_diff);
+			fps_ren = (int)((unsigned long long)s_iFrameReal * 1000000ULL / fps_diff);
+			s_tvStart = fps_now;
+			s_iFrame = 0;
+			s_iFrameReal = 0;
+		}
+		char fps_buf[16];
+		snprintf(fps_buf, sizeof(fps_buf), "%3dFPS", fps_emu);
+		pgPrintAllBG(CMAX_X - 7, 0, 0xffff, fps_buf);
+		snprintf(fps_buf, sizeof(fps_buf), "%3dfps", fps_ren);
+		pgPrintAllBG(CMAX_X - 7, 1, 0xffff, fps_buf);
+	}
+
 	if (g_boot_stage_active && g_boot_stage_frame == 1)
 		write_boot_stage("AfterGuDrawBuffer");
 
