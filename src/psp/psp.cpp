@@ -412,16 +412,25 @@ int psp_ExitCheck(){
 }
 static bool g_boot_stage_active = false;
 static int g_boot_stage_frame = 0;
-static void write_boot_stage(const char *stage)
+extern "C" void psp_log_boot_stage(const char *stage)
 {
 	char tmp_str[256];
 	snprintf(tmp_str, sizeof(tmp_str), "%s/boot_stage.txt", LaunchDir);
-	SceUID fd = sceIoOpen(tmp_str, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
+	int flags = (strcmp(stage, "Memory.Init\n") == 0)
+		? (PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC)
+		: (PSP_O_WRONLY | PSP_O_CREAT | PSP_O_APPEND);
+	SceUID fd = sceIoOpen(tmp_str, flags, 0777);
 	if (fd >= 0) {
 		sceIoWrite(fd, stage, strlen(stage));
 		sceIoClose(fd);
 	}
 	g_boot_stage_active = true;
+}
+static void write_boot_stage(const char *stage)
+{
+	char line[128];
+	snprintf(line, sizeof(line), "%s\n", stage);
+	psp_log_boot_stage(line);
 }
 static void clear_boot_stage(void)
 {
@@ -429,11 +438,13 @@ static void clear_boot_stage(void)
 	g_boot_stage_frame++;
 	if (g_boot_stage_frame == 1) {
 		write_boot_stage("Frame1Deinit");
-	} else if (g_boot_stage_frame >= 3) {
+	} else if (g_boot_stage_frame == 3) {
+		write_boot_stage("Frame3");
+	} else if (g_boot_stage_frame == 10) {
+		write_boot_stage("Frame10");
+	} else if (g_boot_stage_frame == 60) {
+		write_boot_stage("Frame60");
 		g_boot_stage_active = false;
-		char tmp_str[256];
-		snprintf(tmp_str, sizeof(tmp_str), "%s/boot_stage.txt", LaunchDir);
-		remove(tmp_str);
 	}
 }
 

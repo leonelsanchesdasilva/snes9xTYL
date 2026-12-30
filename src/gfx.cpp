@@ -22,6 +22,7 @@ void S9xComputeClipWindows (void);
 #ifdef __PSP__
 extern void pspS9xUpdateScreen (void);
 extern void pspS9xUpdateScreenFix (void);
+extern "C" void psp_log_boot_stage(const char *stage);
 #endif
 
 void (*S9xCustomDisplayString) (const char *, int, int, bool, int) = NULL;
@@ -475,10 +476,24 @@ void S9xUpdateScreen (void)
 			GPUPack.GFX.Pseudo = (Memory.FillRAM[0x2133] & 8) != 0 &&
 				(GPUPack.GFX.r212c & 15) != (GPUPack.GFX.r212d & 15) &&
 				(GPUPack.GFX.r2131 & 0x3f) == 0;
-			if (os9x_softrendering == 3)
-				pspS9xUpdateScreenFix();
+			static bool logged_nonblank = false;
+			if (!logged_nonblank)
+			{
+				logged_nonblank = true;
+				psp_log_boot_stage("FirstNonBlank_GU\n");
+				if (os9x_softrendering == 3)
+					pspS9xUpdateScreenFix();
+				else
+					pspS9xUpdateScreen();
+				psp_log_boot_stage("FirstNonBlank_Done\n");
+			}
 			else
-				pspS9xUpdateScreen();
+			{
+				if (os9x_softrendering == 3)
+					pspS9xUpdateScreenFix();
+				else
+					pspS9xUpdateScreen();
+			}
 			IPPU.PreviousLine = IPPU.CurrentLine;
 			return;
 		}
