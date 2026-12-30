@@ -20,9 +20,11 @@ extern struct SLineMatrixData	LineMatrixData[240];
 
 void S9xComputeClipWindows (void);
 #ifdef __PSP__
+extern int os9x_fastsprite;
 extern void pspS9xUpdateScreen (void);
 extern void pspS9xUpdateScreenFix (void);
 extern "C" void psp_log_boot_stage(const char *stage);
+void S9xSetupOBJ (void);
 #endif
 
 void (*S9xCustomDisplayString) (const char *, int, int, bool, int) = NULL;
@@ -443,6 +445,91 @@ static inline void RenderScreen (bool8 sub)
 	DrawBackdrop();
 }
 
+#ifdef __PSP__
+void S9xSetupOBJ (void)
+{
+	int SmallSize;
+	int LargeSize;
+
+	switch (PPU.OBJSizeSelect)
+	{
+	case 0:
+		SmallSize = 8;
+		LargeSize = 16;
+		break;
+	case 1:
+		SmallSize = 8;
+		LargeSize = 32;
+		break;
+	case 2:
+		SmallSize = 8;
+		LargeSize = 64;
+		break;
+	case 3:
+		SmallSize = 16;
+		LargeSize = 32;
+		break;
+	case 4:
+		SmallSize = 16;
+		LargeSize = 64;
+		break;
+	case 5:
+	default:
+		SmallSize = 32;
+		LargeSize = 64;
+		break;
+	}
+
+	int C = 0;
+
+	if (os9x_fastsprite)
+	{
+		int FirstSprite = PPU.FirstSprite & 0x7f;
+		int LSPR = (FirstSprite - 1) & 0x7f;
+		int S = LSPR;
+		do
+		{
+			int Size = PPU.OBJ[S].Size ? LargeSize : SmallSize;
+			long VPos = PPU.OBJ[S].VPos;
+
+			if (VPos >= PPU.ScreenHeight)
+				VPos -= 256;
+			if (PPU.OBJ[S].HPos < 256 && PPU.OBJ[S].HPos > -Size &&
+				VPos < PPU.ScreenHeight && VPos > -Size)
+			{
+				GPUPack.GFX.OBJList[C++] = S;
+				GPUPack.GFX.Sizes[S] = Size;
+				GPUPack.GFX.VPositions[S] = VPos;
+			}
+			S = (S - 1) & 0x7f;
+		} while (S != LSPR);
+	}
+	else
+	{
+		int FirstSprite = PPU.FirstSprite & 0x7f;
+		int S = FirstSprite;
+		do
+		{
+			int Size = PPU.OBJ[S].Size ? LargeSize : SmallSize;
+			long VPos = PPU.OBJ[S].VPos;
+
+			if (VPos >= PPU.ScreenHeight)
+				VPos -= 256;
+			if (PPU.OBJ[S].HPos < 256 && PPU.OBJ[S].HPos > -Size &&
+				VPos < PPU.ScreenHeight && VPos > -Size)
+			{
+				GPUPack.GFX.OBJList[C++] = S;
+				GPUPack.GFX.Sizes[S] = Size;
+				GPUPack.GFX.VPositions[S] = VPos;
+			}
+			S = (S + 1) & 0x7f;
+		} while (S != FirstSprite);
+	}
+
+	GPUPack.GFX.OBJList[C] = -1;
+}
+#endif
+
 void S9xUpdateScreen (void)
 {
 	if (IPPU.OBJChanged || IPPU.InterlaceOBJ)
@@ -469,6 +556,7 @@ void S9xUpdateScreen (void)
 #ifdef __PSP__
 		if (os9x_softrendering >= 2)
 		{
+			S9xSetupOBJ();
 			GPUPack.GFX.r2131 = Memory.FillRAM[0x2131];
 			GPUPack.GFX.r212c = Memory.FillRAM[0x212c];
 			GPUPack.GFX.r212d = Memory.FillRAM[0x212d];
