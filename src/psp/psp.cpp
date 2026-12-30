@@ -1496,9 +1496,12 @@ static void InitSoundThread(){
 	if (g_sndthread!=-1) return;
 	//me_startproc((u32)me_function, (u32)me_data); // [jonny]
 
-	g_sndthread = sceKernelCreateThread( "sound thread", (SceKernelThreadEntry)S9xProcessSound, 0x8, 256*1024, 0, 0 );
+	g_sndthread = sceKernelCreateThread( "sound thread", (SceKernelThreadEntry)S9xProcessSound, 0x10, 64*1024, PSP_THREAD_ATTR_USER, 0 );
 	if ( g_sndthread < 0 ){
-		ErrorExit( "Thread failed" );
+		g_sndthread = -1;
+		Settings.ThreadSound = false;
+		S9xSetSoundMute( TRUE );
+		msgBoxLines("Sound thread failed, audio disabled", 60);
 		return;
 	}
 #ifdef ME_SOUND
@@ -2703,12 +2706,12 @@ int main(int argc,char **argv) {
 	SetupCallbacks();
 
 	SceUID g_mainthread = sceKernelCreateThread("User Mode Thread", user_main,
-            0x9,
+            0x12,
             2*256 * 1024, // stack size (256KB is regular default)
             PSP_THREAD_ATTR_USER|PSP_THREAD_ATTR_VFPU, NULL);
 	if (g_mainthread < 0) {
 		g_mainthread = sceKernelCreateThread("User Mode Thread", user_main,
-				0x9,
+				0x12,
 				256 * 1024,
 				PSP_THREAD_ATTR_USER|PSP_THREAD_ATTR_VFPU, NULL);
 	}
@@ -3831,7 +3834,7 @@ void me_apu_debug(int flag)
 			//InitSoundThread();
 
 		if (g_sndthread!=-1) {ErrorExit( "Thread Exist" );return;}
-		g_sndthread = sceKernelCreateThread( "sound thread", (SceKernelThreadEntry)me_apu_debug_S9xProcessSound, 0x8, 256*1024, 0, 0 );
+		g_sndthread = sceKernelCreateThread( "sound thread", (SceKernelThreadEntry)me_apu_debug_S9xProcessSound, 0x10, 64*1024, PSP_THREAD_ATTR_USER, 0 );
 		if ( g_sndthread < 0 ){ErrorExit( "Thread failed" );return;}
 //		Settings.SoundPlaybackRate = os9x_sndfreq;
 //		snd_freqratio = (u32)(Settings.SoundPlaybackRate)*(1<<16) / 44100;
