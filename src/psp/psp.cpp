@@ -433,7 +433,7 @@ static void ErrorExit(const char *msg)
 {
 	FILE* f;
 	char tmp_str[256];
-	sprintf(tmp_str,"%s/erorr.txt",LaunchDir);
+	sprintf(tmp_str,"%s/error.txt",LaunchDir);
 	f = fopen(tmp_str,"wb");
 	if (f){
 		fwrite(msg,1,strlen(msg),f);

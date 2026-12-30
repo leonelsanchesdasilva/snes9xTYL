@@ -154,10 +154,9 @@ void guDrawBuffer(u16* video_buffer,int src_w,int src_h,int src_pitch,int dst_w,
   
       
   sceGuFinish();
-  sceGeListEnQueue(gu_list->start,gu_list->current,g_cbid,NULL);
-//  sceGuSync(0,0);
-//  if (os9x_vsync) sceDisplayWaitVblankStart();		
-//  sceGuSwapBuffers();  
-//  swap_buf^=1;
-//	pg_drawframe=swap_buf^1;
+  sceGuSync(0,0);
+  if (os9x_vsync) sceDisplayWaitVblankStart();
+  sceGuSwapBuffers();
+  swap_buf^=1;
+	pg_drawframe=swap_buf^1;
 }
