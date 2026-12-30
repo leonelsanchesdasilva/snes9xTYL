@@ -154,11 +154,7 @@ PSP_MAIN_THREAD_STACK_SIZE_KB(256); /* smaller stack for kernel thread */
 //14000x
 //28000x
 //PSP_HEAP_SIZE_MAX();
-#ifdef FAT_SUPPORT
 PSP_HEAP_SIZE_KB(-2048);
-#else
-PSP_HEAP_SIZE_KB(8192);
-#endif
 
 #ifdef PROFILE
 profile_t profile_data;
@@ -3666,6 +3662,7 @@ static int init_snes_rom() {
   	msgBoxLines(s9xTYL_msg[ERR_INIT_SNES], 2 * 60);
 		return -1;
 	}
+  write_boot_stage("S9xInitSound");
 #ifdef ME_SOUND
 	S9xInitSound( Settings.SoundPlaybackRate, Settings.Stereo, Settings.SoundBufferSize );
 #else
