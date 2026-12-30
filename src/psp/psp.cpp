@@ -218,8 +218,7 @@ int bypass_rom_settings;
 
 char os9x_devicename[256];
 
-static u16 __attribute__((aligned(64))) clut256_buf[256 * 4];
-u16 *clut256 = clut256_buf;
+u16 *clut256;
 
 
 int swap_buf;
@@ -2084,6 +2083,11 @@ bool8 S9xContinueUpdate (int Width, int Height)
 ////////////////////////////////////////////////////////////////////////////////////////
 void S9xInitDisplay(  )
 {
+	extern u8 *tile_texture[3];
+	clut256 = (u16*)(0x44000000+2*512*272*2+256*240*2+3*256*256*2);
+	tile_texture[0] = (u8*)(0x44000000+2*512*272*2+256*240*2+3*256*256*2+256*2*3);
+	tile_texture[1] = tile_texture[0]+512*512;
+	tile_texture[2] = tile_texture[1]+512*512;
 //	Settings.Transparency = TRUE;
 	Settings.SixteenBit   = TRUE;
 	Settings.SupportHiRes = 0; //interpolate;
