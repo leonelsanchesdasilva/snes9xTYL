@@ -411,6 +411,7 @@ int psp_ExitCheck(){
 	return !g_bLoop;
 }
 static bool g_boot_stage_active = false;
+static int g_boot_stage_frame = 0;
 static void write_boot_stage(const char *stage)
 {
 	char tmp_str[256];
@@ -425,8 +426,15 @@ static void write_boot_stage(const char *stage)
 static void clear_boot_stage(void)
 {
 	if (!g_boot_stage_active) return;
-	g_boot_stage_active = false;
-	write_boot_stage("Frame1Done");
+	g_boot_stage_frame++;
+	if (g_boot_stage_frame == 1) {
+		write_boot_stage("Frame1Deinit");
+	} else if (g_boot_stage_frame >= 3) {
+		g_boot_stage_active = false;
+		char tmp_str[256];
+		snprintf(tmp_str, sizeof(tmp_str), "%s/boot_stage.txt", LaunchDir);
+		remove(tmp_str);
+	}
 }
 
 static void ErrorExit(const char *msg)
@@ -853,6 +861,9 @@ bool8 S9xOpenSoundDevice( int mode, bool8 stereo, int buffer_size )
 	current_SoundBuffer = 0;
 	S9xSetPlaybackRate( Settings.SoundPlaybackRate  );
 	(stSoundStatus.mute_sound)  = FALSE;
+	if (g_boot_stage_active && g_boot_stage_frame == 1)
+		write_boot_stage("AfterGuDrawBuffer");
+
 	return TRUE;
 }
 #else
@@ -874,6 +885,9 @@ bool8 S9xOpenSoundDevice( void )
 	samples_error = 0;
 	current_SoundBuffer = 0;
 	stSoundStatus.mute_sound  = FALSE;
+	if (g_boot_stage_active && g_boot_stage_frame == 1)
+		write_boot_stage("AfterGuDrawBuffer");
+
 	return TRUE;
 }
 #endif
@@ -1772,6 +1786,9 @@ bool8 S9xInitUpdate() {
 
 	}
 
+	if (g_boot_stage_active && g_boot_stage_frame == 1)
+		write_boot_stage("AfterGuDrawBuffer");
+
 	return TRUE;
 }
 
@@ -2034,6 +2051,9 @@ bool8 S9xDeinitUpdate (int Width, int Height) {
 				break;
 		}
 	}
+
+	if (g_boot_stage_active && g_boot_stage_frame == 1)
+		write_boot_stage("AfterGuDrawBuffer");
 
 	return TRUE;
 }
@@ -2780,7 +2800,7 @@ static void low_level_init(){
 
 	S9xInitAPU();
 
-	SetGeCallback();
+	// SetGeCallback(); // guDrawBuffer now syncs and swaps via sceGuSync/sceGuSwapBuffers
 
 	//
 	//sprintf(str_tmp,"%s/DATA/msg.ini",LaunchDir);
@@ -3619,6 +3639,7 @@ static int init_snes_rom() {
   Settings.SNESAdvanceHack = false;
   ///////////////////
   ///////////////////
+  g_boot_stage_frame = 0;
   write_boot_stage("Memory.Init");
   if (  !Memory.Init() ) {
   	msgBoxLines(s9xTYL_msg[ERR_INIT_SNES], 2 * 60);
