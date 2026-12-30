@@ -218,7 +218,8 @@ int bypass_rom_settings;
 
 char os9x_devicename[256];
 
-u16 *clut256;
+static u16 __attribute__((aligned(64))) clut256_buf[256 * 4];
+u16 *clut256 = clut256_buf;
 
 
 int swap_buf;
