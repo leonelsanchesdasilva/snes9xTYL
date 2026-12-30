@@ -410,6 +410,27 @@ extern "C"{
 int psp_ExitCheck(){
 	return !g_bLoop;
 }
+static bool g_boot_stage_active = false;
+static void write_boot_stage(const char *stage)
+{
+	char tmp_str[256];
+	snprintf(tmp_str, sizeof(tmp_str), "%s/boot_stage.txt", LaunchDir);
+	FILE *f = fopen(tmp_str, "wb");
+	if (f) {
+		fwrite(stage, 1, strlen(stage), f);
+		fclose(f);
+	}
+	g_boot_stage_active = true;
+}
+static void clear_boot_stage(void)
+{
+	if (!g_boot_stage_active) return;
+	g_boot_stage_active = false;
+	char tmp_str[256];
+	snprintf(tmp_str, sizeof(tmp_str), "%s/boot_stage.txt", LaunchDir);
+	remove(tmp_str);
+}
+
 static void ErrorExit(const char *msg)
 {
 	FILE* f;
@@ -1727,6 +1748,8 @@ const char *S9xGetSaveFilename( const char *e ) {
 bool8 S9xInitUpdate() {
 	os9x_renderingpass=0;
 
+	clear_boot_stage();
+
 	if (os9x_softrendering>=2) {//GU mode
 		sceGuStart(0,list);
 
@@ -1817,6 +1840,7 @@ static void after_pause(){
 	if (os9x_apuenabled==2)	S9xSetSoundMute( false );
 	else S9xSetSoundMute( true );
 #endif
+	write_boot_stage("InitSoundThread");
 	InitSoundThread();
 #ifndef ME_SOUND
 	S9xClearSamples();
@@ -1963,6 +1987,8 @@ bool8 S9xDeinitUpdate (int Width, int Height) {
 	//			break;
 	//	}
 	//}
+
+	clear_boot_stage();
 
 	if (os9x_softrendering>=2) {
 		switch (os9x_render) {
@@ -2527,13 +2553,25 @@ static int power_callback(int unknown, int pwrflags, void *common)
 
 	return 0;
 }
+#endif
+
+static int exit_callback(int arg1, int arg2, void *common)
+{
+	g_bLoop = 0;
+	sceKernelExitGame();
+	return 0;
+}
 
 /* Callback thread */
 static int CallbackThread(SceSize args, void *argp)
 {
     int cbid;
+    cbid = sceKernelCreateCallback("Exit Callback", exit_callback, NULL);
+    sceKernelRegisterExitCallback(cbid);
+#ifdef ME_SOUND
     cbid = sceKernelCreateCallback("Power Callback", power_callback, NULL);
     scePowerRegisterCallback(0, cbid);
+#endif
     sceKernelSleepThreadCB();
 
 	return 0;
@@ -2543,12 +2581,11 @@ static int CallbackThread(SceSize args, void *argp)
 static int SetupCallbacks(void)
 {
     int thid = 0;
-    thid = sceKernelCreateThread("update_thread", CallbackThread, 0x11, 0xFA0, 0, 0);
+    thid = sceKernelCreateThread("update_thread", CallbackThread, 0x7, 0xFA0, 0, 0);
     if (thid >= 0)
 	sceKernelStartThread(thid, 0, 0);
     return thid;
 }
-#endif
 ////////////////////////////////////////////////////////////////////////////////////////
 //
 ////////////////////////////////////////////////////////////////////////////////////////
@@ -2615,8 +2652,6 @@ int main(int argc,char **argv) {
 		return 0;
     }
 
-	SetupCallbacks();
-
 #endif
 #ifdef HOME_HOOK
 //#ifndef ME_SOUND
@@ -2667,6 +2702,8 @@ int main(int argc,char **argv) {
 #endif*/
 	//user_main(0,NULL);
   //user thread for network
+	SetupCallbacks();
+
 	SceUID g_mainthread = sceKernelCreateThread("User Mode Thread", user_main,
             0x9,
             2*256 * 1024, // stack size (256KB is regular default)
@@ -3581,6 +3618,7 @@ static int init_snes_rom() {
   Settings.SNESAdvanceHack = false;
   ///////////////////
   ///////////////////
+  write_boot_stage("Memory.Init");
   if (  !Memory.Init() ) {
   	msgBoxLines(s9xTYL_msg[ERR_INIT_SNES], 2 * 60);
 		return -1;
@@ -3597,6 +3635,7 @@ static int init_snes_rom() {
 	//msgBoxLines("Loading ROM...",0);
 	pgCopyScreen();
 
+	write_boot_stage("Memory.LoadROM");
 	if ( !Memory.LoadROM( rom_filename ) ){
 		msgBoxLines(s9xTYL_msg[ERR_LOADING_ROM], 60 * 2);
 		return -1;
@@ -3656,6 +3695,7 @@ static int init_snes_rom() {
 
 	CPU.Flags = saved_flags;
 
+	write_boot_stage("S9xGraphicsInit");
 	S9xInitDisplay();
 	if ( !S9xGraphicsInit() ){
 		msgBoxLines(s9xTYL_msg[ERR_INIT_GFX], 60 * 2);
@@ -3671,6 +3711,7 @@ static int init_snes_rom() {
 
 	os9x_paused=*os9x_paused_ptr=0;
 	resync_var();
+	write_boot_stage("InitSoundThread");
 	InitSoundThread();
 	if (os9x_apuenabled==2)	S9xSetSoundMute( false );
 	else S9xSetSoundMute( true );
@@ -3687,6 +3728,7 @@ static int init_snes_rom() {
 	os9x_oldframe=0;
 	os9x_updatepadcpt=0;
 
+	write_boot_stage("S9xMainLoop");
 	setup_Main_Loops();
 
 	return 0;
@@ -3948,7 +3990,8 @@ static int user_main(SceSize args, void* argp) {
 			while(g_bSleep) pgWaitV();
 			pgWaitVn(60*3);//give some times to wake up, 3seconds
 			resync_var();
-			InitSoundThread();
+			write_boot_stage("InitSoundThread");
+	InitSoundThread();
 			if (os9x_apuenabled==2)	S9xSetSoundMute( false );
 			else S9xSetSoundMute( true );
 			*os9x_paused_ptr=0;
