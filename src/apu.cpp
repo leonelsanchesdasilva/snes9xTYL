@@ -304,6 +304,8 @@ void S9xResetAPU ()
     for (int j = 0; j < 0x80; j++)
 		(APUuncached.DSP) [j] = 0;
 	
+    if (!IAPUuncached.OneCycle)
+        IAPUuncached.OneCycle = ONE_APU_CYCLE;
     (IAPUuncached.TwoCycles) = (IAPUuncached.OneCycle) * 2;
 	    	
     (APUuncached.DSP) [APU_ENDX] = 0;

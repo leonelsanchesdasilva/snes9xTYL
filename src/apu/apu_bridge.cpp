@@ -8,6 +8,7 @@ void  S9xLegacyResetAPU (void);
 uint8 S9xLegacyAPUReadPort (int port);
 void  S9xLegacyAPUWritePort (int port, uint8 byte);
 void  S9xLegacyAPUExecute (void);
+void  S9xLegacyAPUEndScanline (void);
 bool8 S9xLegacyInitSound (int buffer_ms);
 void  S9xLegacySetSoundControl (uint8 byte);
 void  S9xLegacySetSoundMute (bool8 mute);
@@ -20,7 +21,7 @@ void  S9xSoftResetAPU (void) { S9xLegacyResetAPU (); }
 uint8 S9xAPUReadPort (int port) { return S9xLegacyAPUReadPort (port); }
 void  S9xAPUWritePort (int port, uint8 byte) { S9xLegacyAPUWritePort (port, byte); }
 void  S9xAPUExecute (void) { S9xLegacyAPUExecute (); }
-void  S9xAPUEndScanline (void) {}
+void  S9xAPUEndScanline (void) { S9xLegacyAPUEndScanline (); }
 void  S9xAPUSetReferenceTime (int32) {}
 void  S9xAPUTimingSetSpeedup (int) {}
 void  S9xAPULoadState (uint8 *) {}

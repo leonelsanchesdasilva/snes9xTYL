@@ -56,6 +56,24 @@ void S9xLegacyAPUExecute (void)
     APU_EXECUTE2 ();
 }
 
+void S9xLegacyAPUEndScanline (void)
+{
+#ifdef ME_SOUND
+    cpu_glob_cycles += Timings.H_Max;
+    apu_glob_cycles_Main = cpu_glob_cycles;
+    if (cpu_glob_cycles >= 0x00700000)
+    {
+        APU_EXECUTE2 ();
+    }
+    else
+    {
+        FLUSH_APU ();
+    }
+#else
+    APU_EXECUTE2 ();
+#endif
+}
+
 bool8 S9xLegacyInitSound (int buffer_ms)
 {
     return S9xInitSound (Settings.SoundPlaybackRate, Settings.Stereo, buffer_ms);
