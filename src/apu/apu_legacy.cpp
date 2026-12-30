@@ -3,6 +3,8 @@
 #include "../spc700.h"
 #include "../soundux.h"
 
+extern int os9x_apu_ratio;
+
 bool8 S9xLegacyInitAPU (void)
 {
     return S9xInitAPU ();
@@ -60,6 +62,14 @@ void S9xLegacyAPUEndScanline (void)
 {
 #ifdef ME_SOUND
     cpu_glob_cycles += Timings.H_Max;
+    {
+        uint32 EventVal = (os9x_apu_ratio != 256) ? (cpu_glob_cycles * os9x_apu_ratio / 256) : cpu_glob_cycles;
+        if (CPU.V_Counter & 1)
+            EventVal |= 0x80000000;
+        int pos = apu_event1_cpt2_main++;
+        apu_event1[pos & APU_EVENT_MASK] = EventVal;
+        apu_event1_cpt2 = apu_event1_cpt2_main;
+    }
     apu_glob_cycles_Main = cpu_glob_cycles;
     if (cpu_glob_cycles >= 0x00700000)
     {
