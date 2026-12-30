@@ -412,9 +412,13 @@ int psp_ExitCheck(){
 }
 static bool g_boot_stage_active = false;
 static int g_boot_stage_frame = 0;
+static int g_boot_log_y = 0;
 extern "C" void psp_log_boot_stage(const char *stage)
 {
 	char tmp_str[256];
+	if (strcmp(stage, "Memory.Init\n") == 0) g_boot_log_y = 0;
+	pgPrintAllBG(0, g_boot_log_y % 34, 0xffff, stage);
+	g_boot_log_y++;
 	snprintf(tmp_str, sizeof(tmp_str), "%s/boot_stage.txt", LaunchDir);
 	int flags = (strcmp(stage, "Memory.Init\n") == 0)
 		? (PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC)

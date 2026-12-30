@@ -1635,6 +1635,7 @@ extern int debug_counts[];
 extern "C" void psp_log_boot_stage(const char *stage);
 void pspS9xUpdateScreenFix (){
 	static bool logged_fix = false;
+	if (!logged_fix) psp_log_boot_stage("Fix_Entry\n");
 	int i;  
   
 	render_timestamp++;

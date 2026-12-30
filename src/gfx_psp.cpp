@@ -1535,7 +1535,10 @@ void pspRenderScreen (uint8 *Screen, bool8 sub, uint8 D, uint8 drawmode)
 
 
 
+extern "C" void psp_log_boot_stage(const char *stage);
 void pspS9xUpdateScreen (){
+	static bool logged_psp = false;
+	if (!logged_psp) { logged_psp = true; psp_log_boot_stage("Psp_Entry\n"); }
   int i;  
   
   render_timestamp++;
