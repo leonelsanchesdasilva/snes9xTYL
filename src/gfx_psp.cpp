@@ -1597,6 +1597,7 @@ info(32,0,"transp");
 		if (!logged_psp) psp_log_boot_stage("Psp_Transp_Init\n");
 		//start a new rendering pass
 		initRendering();
+		if (!logged_psp) psp_log_boot_stage("Psp_Transp_AfterInit\n");
 				
 		//set subscreen as drawing buffer
 		sceGuDrawBufferList(GU_PSM_5551,(void*)(512*272*2*2+256*240*2+0*256*256*2),256);		
@@ -1734,7 +1735,9 @@ info(32,3,"no color win main");
 		// now first pass main screen (with BG/OBJ to be combined with subscreen/fixed colour
 		//invalidate last palette
 				
+	  if (!logged_psp) psp_log_boot_stage("Psp_Transp_Main1\n");
 	  pspRenderScreen (GPUPack.GFX.Screen, false, SUB_SCREEN_DEPTH,1);
+	  if (!logged_psp) psp_log_boot_stage("Psp_Transp_Main1_Done\n");
 	  	  	  	  
 	  // now draw on final buffer 	  	 	
 	  // if rendering mode == 0, then draw directly on final screen
