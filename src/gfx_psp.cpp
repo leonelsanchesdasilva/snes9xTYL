@@ -1644,6 +1644,7 @@ info(32,1,"no color win sub");
 	  	  	  			   
 	  if (ANYTHING_ON_SUB)  {
 info(32,2,"rendering subscreen ");								
+	      if (!logged_psp) psp_log_boot_stage("Psp_Transp_Sub\n");
 	      pspRenderScreen (GPUPack.GFX.SubScreen, true, SUB_SCREEN_DEPTH,0);
 	  } else {
 info(32,2,"nothing on subscreen");
@@ -1886,8 +1887,10 @@ info(32,5,"sub not added to back");
   		//invalidate last palette	  
   	
   		rendering_beware_fix16=0;
+		if (!logged_psp) psp_log_boot_stage("Psp_Transp_Main2\n");
 		pspRenderScreen (GPUPack.GFX.Screen, false,SUB_SCREEN_DEPTH,2);						
 
+		if (!logged_psp) psp_log_boot_stage("Psp_Transp_End\n");
 		endRendering();	  
 		if (!logged_psp) { logged_psp = true; psp_log_boot_stage("Psp_Transp_Done\n"); }
 	} else {
