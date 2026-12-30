@@ -406,6 +406,31 @@ extern "C"{
 int psp_ExitCheck(){
 	return !g_bLoop;
 }
+static void psp_exception_handler(PspDebugRegBlock *regs)
+{
+	char path[256];
+	snprintf(path, sizeof(path), "%s/crash.txt", LaunchDir[0] ? LaunchDir : "ms0:");
+	SceUID fd = sceIoOpen(path, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
+	if (fd >= 0) {
+		char buf[512];
+		int len = snprintf(buf, sizeof(buf),
+			"Exception!\nEPC:      0x%08X\nRA:       0x%08X\nSP:       0x%08X\n"
+			"Cause:    0x%08X\nBadVAddr: 0x%08X\nStatus:   0x%08X\n",
+			(unsigned)regs->epc, (unsigned)regs->r[31], (unsigned)regs->r[29],
+			(unsigned)regs->cause, (unsigned)regs->badvaddr, (unsigned)regs->status);
+		if (len > 0) sceIoWrite(fd, buf, len);
+		for (int i = 0; i < 32; i += 4) {
+			len = snprintf(buf, sizeof(buf), "r%02d:%08X r%02d:%08X r%02d:%08X r%02d:%08X\n",
+				i, (unsigned)regs->r[i], i + 1, (unsigned)regs->r[i + 1],
+				i + 2, (unsigned)regs->r[i + 2], i + 3, (unsigned)regs->r[i + 3]);
+			if (len > 0) sceIoWrite(fd, buf, len);
+		}
+		sceIoClose(fd);
+	}
+	pspDebugScreenInit();
+	pspDebugDumpException(regs);
+}
+
 static bool g_boot_stage_active = false;
 static int g_boot_stage_frame = 0;
 static int g_boot_log_y = 0;
@@ -444,7 +469,21 @@ static void clear_boot_stage(void)
 	} else if (g_boot_stage_frame == 10) {
 		write_boot_stage("Frame10");
 	} else if (g_boot_stage_frame == 60) {
+		pgFillAllvram(0);
 		write_boot_stage("Frame60");
+#ifdef ME_SOUND
+		{
+			char me_dbg[160];
+			snprintf(me_dbg, sizeof(me_dbg),
+				"ME ag=%d ac=%d p=%02X,%02X,%02X,%02X w=%d/%d pc=%06X\n",
+				(int)apu_glob_cycles, (int)Uncache_APU_Cycles,
+				Uncache_APU_OutPorts[0], Uncache_APU_OutPorts[1],
+				Uncache_APU_OutPorts[2], Uncache_APU_OutPorts[3],
+				(int)APUPack.apu_ram_write_cpt1_me, (int)apu_ram_write_cpt2,
+				(unsigned)Registers.PBPC);
+			psp_log_boot_stage(me_dbg);
+		}
+#endif
 		g_boot_stage_active = false;
 	}
 }
@@ -2740,6 +2779,7 @@ int main(int argc,char **argv) {
 #endif*/
 	//user_main(0,NULL);
   //user thread for network
+	pspDebugInstallErrorHandler(psp_exception_handler);
 	SetupCallbacks();
 
 	SceUID g_mainthread = sceKernelCreateThread("User Mode Thread", user_main,
