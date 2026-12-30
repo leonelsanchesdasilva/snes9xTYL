@@ -296,10 +296,9 @@ Uncache_APU_Cycles=APUPack.APU.Cycles; \
 #endif
 #ifdef ME_SOUND
 #define APU_EXECUTE2() FLUSH_APU();if (Uncache_APU_Cycles<=(apu_glob_cycles)) {\
-int dummy=0;\
 for (;;) {\
 	if (Uncache_APU_Cycles>(apu_glob_cycles)) break; \
-	dummy=rand()+dummy;\
+	asm volatile("nop"); \
 }\
 apu_glob_cycles=apu_glob_cycles_Main-=cpu_glob_cycles;\
 Uncache_APU_Cycles-=cpu_glob_cycles;\
@@ -313,10 +312,9 @@ cpu_glob_cycles=0;\
 }
 #if 0
 #define APU_EXECUTE2() FLUSH_APU();if (Uncache_APU_Cycles<=(apu_glob_cycles)) {\
-int dummy=0;\
 for (;;) {\
 	if (Uncache_APU_Cycles>(apu_glob_cycles)) break; \
-	dummy=rand()+dummy;\
+	asm volatile("nop"); \
 }\
 apu_glob_cycles_Main-=cpu_glob_cycles;\
 Uncache_APU_Cycles-=cpu_glob_cycles;\

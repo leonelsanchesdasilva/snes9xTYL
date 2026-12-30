@@ -533,11 +533,20 @@ void S9xSetupOBJ (void)
 
 void S9xUpdateScreen (void)
 {
+#ifdef __PSP__
+	if (os9x_softrendering < 2)
+	{
+		if (IPPU.OBJChanged || IPPU.InterlaceOBJ)
+			SetupOBJ();
+		PPU.RangeTimeOver |= GFX.OBJLines[GFX.EndY].RTOFlags;
+	}
+#else
 	if (IPPU.OBJChanged || IPPU.InterlaceOBJ)
 		SetupOBJ();
 
 	// XXX: Check ForceBlank? Or anything else?
 	PPU.RangeTimeOver |= GFX.OBJLines[GFX.EndY].RTOFlags;
+#endif
 
 	GFX.StartY = IPPU.PreviousLine;
 	if ((GFX.EndY = IPPU.CurrentLine - 1) >= PPU.ScreenHeight)
@@ -558,6 +567,9 @@ void S9xUpdateScreen (void)
 		if (os9x_softrendering >= 2)
 		{
 			S9xSetupOBJ();
+			GPUPack.GFX.StartY = GFX.StartY;
+			GPUPack.GFX.EndY = GFX.EndY;
+			GPUPack.GFX.FixedColour = GFX.FixedColour;
 			GPUPack.GFX.r2131 = Memory.FillRAM[0x2131];
 			GPUPack.GFX.r212c = Memory.FillRAM[0x212c];
 			GPUPack.GFX.r212d = Memory.FillRAM[0x212d];
@@ -570,19 +582,13 @@ void S9xUpdateScreen (void)
 			{
 				logged_nonblank = true;
 				psp_log_boot_stage("FirstNonBlank_GU\n");
-				if (os9x_softrendering == 3)
-					pspS9xUpdateScreenFix();
-				else
-					pspS9xUpdateScreen();
+				pspS9xUpdateScreen();
 				psp_log_boot_stage("FirstNonBlank_Done\n");
 				pgFillAllvram(0);
 			}
 			else
 			{
-				if (os9x_softrendering == 3)
-					pspS9xUpdateScreenFix();
-				else
-					pspS9xUpdateScreen();
+				pspS9xUpdateScreen();
 			}
 			IPPU.PreviousLine = IPPU.CurrentLine;
 			return;
