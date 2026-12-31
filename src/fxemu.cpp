@@ -346,14 +346,6 @@ static void fx_readRegisterSpace (void)
 	if (GSU.pvScreenBase + GSU.vScreenSize > GSU.pvRam + (GSU.nRamBanks * 65536))
 		GSU.pvScreenBase = GSU.pvRam + (GSU.nRamBanks * 65536) - GSU.vScreenSize;
 
-	GSU.pfPlot = fx_PlotTable[GSU.vMode];
-	GSU.pfRpix = fx_PlotTable[GSU.vMode + 5];
-
-	fx_OpcodeTable[0x04c] = GSU.pfPlot;
-	fx_OpcodeTable[0x14c] = GSU.pfRpix;
-	fx_OpcodeTable[0x24c] = GSU.pfPlot;
-	fx_OpcodeTable[0x34c] = GSU.pfRpix;
-
 	fx_computeScreenPointers();
 
 	//fx_backupCache();
@@ -688,14 +680,6 @@ static void FxFlushCache (void)
 	GSU.bCacheActive = FALSE;
 	GSU.vCacheMask = 0;
 	//GSU.vPipe = 0x1;
-}
-
-void fx_flushCache (void)
-{
-	//fx_restoreCache();
-	GSU.vCacheFlags = 0;
-	GSU.bCacheActive = FALSE;
-	GSU.vCacheMask = 0;
 }
 
 /*
