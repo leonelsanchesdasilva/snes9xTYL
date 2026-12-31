@@ -3752,7 +3752,7 @@ static int init_snes_rom() {
   Settings.BlockInvalidVRAMAccessMaster = true;
   Settings.HDMATimingHack = 100;
   Settings.MaxSpriteTilesPerLine = 34;
-  Settings.DisableGSUCycleMode = false;
+  Settings.DisableGSUCycleMode = os9x_applyhacks ? true : false;
   Settings.InterpolationMethod = 2;
   Settings.SoundInputRate = 32040;
 

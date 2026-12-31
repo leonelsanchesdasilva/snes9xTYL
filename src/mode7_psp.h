@@ -75,20 +75,30 @@ static void m7_line (uint8 *dst, const uint8 *vram, int x, int y, int dx, int dy
 
 		for (; dst < end; dst += 4)
 		{
-			dst[0] = tex[(map[(x >> 10) & 0xfe] << 7) + ((x >> 7) & 0x0e)]; x += dx;
-			dst[1] = tex[(map[(x >> 10) & 0xfe] << 7) + ((x >> 7) & 0x0e)]; x += dx;
-			dst[2] = tex[(map[(x >> 10) & 0xfe] << 7) + ((x >> 7) & 0x0e)]; x += dx;
-			dst[3] = tex[(map[(x >> 10) & 0xfe] << 7) + ((x >> 7) & 0x0e)]; x += dx;
+			uint8	p0 = tex[(map[(x >> 10) & 0xfe] << 7) + ((x >> 7) & 0x0e)]; x += dx;
+			uint8	p1 = tex[(map[(x >> 10) & 0xfe] << 7) + ((x >> 7) & 0x0e)]; x += dx;
+			uint8	p2 = tex[(map[(x >> 10) & 0xfe] << 7) + ((x >> 7) & 0x0e)]; x += dx;
+			uint8	p3 = tex[(map[(x >> 10) & 0xfe] << 7) + ((x >> 7) & 0x0e)]; x += dx;
+		#ifdef LSB_FIRST
+			*(uint32 *) dst = (uint32) p0 | ((uint32) p1 << 8) | ((uint32) p2 << 16) | ((uint32) p3 << 24);
+		#else
+			dst[0] = p0; dst[1] = p1; dst[2] = p2; dst[3] = p3;
+		#endif
 		}
 	}
 	else
 	{
 		for (; dst < end; dst += 4)
 		{
-			dst[0] = m7_wrap(vram, x, y); x += dx; y += dy;
-			dst[1] = m7_wrap(vram, x, y); x += dx; y += dy;
-			dst[2] = m7_wrap(vram, x, y); x += dx; y += dy;
-			dst[3] = m7_wrap(vram, x, y); x += dx; y += dy;
+			uint8	p0 = m7_wrap(vram, x, y); x += dx; y += dy;
+			uint8	p1 = m7_wrap(vram, x, y); x += dx; y += dy;
+			uint8	p2 = m7_wrap(vram, x, y); x += dx; y += dy;
+			uint8	p3 = m7_wrap(vram, x, y); x += dx; y += dy;
+		#ifdef LSB_FIRST
+			*(uint32 *) dst = (uint32) p0 | ((uint32) p1 << 8) | ((uint32) p2 << 16) | ((uint32) p3 << 24);
+		#else
+			dst[0] = p0; dst[1] = p1; dst[2] = p2; dst[3] = p3;
+		#endif
 		}
 	}
 }

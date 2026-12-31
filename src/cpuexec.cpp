@@ -56,7 +56,7 @@ static inline bool IdleAddress (uint32 address)
 		return (true);
 	if (bank & 0x40)
 		return (false);
-	return (address < 0x2000 || (address >= 0x4210 && address <= 0x4212));
+	return (address < 0x2000 || (address >= 0x4210 && address <= 0x4212) || (Settings.SuperFX && address == 0x3030));
 }
 
 // Called on a taken short backward branch. If the loop body only loads and

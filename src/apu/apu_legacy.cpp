@@ -88,7 +88,7 @@ void S9xLegacyAPUEndScanline (void)
     {
         SyncAPU ();
     }
-    else
+    else if ((CPU.V_Counter & 3) == 0)
     {
         FLUSH_APU ();
     }
