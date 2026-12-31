@@ -257,6 +257,18 @@ void S9xSetPPU (uint8 Byte, uint16 Address)
 	else
 	if (Address <= 0x2183)
 	{
+	#ifdef __PSP__
+		if (Address >= 0x2123 && Address <= 0x2132 && !RasterApplying)
+		{
+			if (os9x_softrendering >= 2)
+			{
+				S9xRasterQueue(Byte, Address);
+				return;
+			}
+			S9xRasterCommit();
+		}
+	#endif
+
 		switch (Address)
 		{
 			case 0x2100: // INIDISP
@@ -1550,6 +1562,7 @@ void S9xSetCPU (uint8 Byte, uint16 Address)
 				if ((Byte & 1) != (Memory.FillRAM[0x420d] & 1))
 				{
 					Memory.FillRAM[0x420d] = Byte;
+					S9xUpdateROMSpeed();
 					S9xSetPCBase(Registers.PBPC);
 				}
 
@@ -1672,8 +1685,6 @@ uint8 S9xGetCPU (uint16 Address)
 		switch (Address)
 		{
 			case 0x4210: // RDNMI
-				if (CPU.PCBase)
-					CPU.WaitAddress = CPU.PCBase + Registers.PCw;
 				byte = Memory.FillRAM[0x4210];
 				Memory.FillRAM[0x4210] = Model->_5A22;
 				return ((byte & 0x80) | (OpenBus & 0x70) | Model->_5A22);
@@ -1699,8 +1710,6 @@ uint8 S9xGetCPU (uint16 Address)
 				return (byte | (OpenBus & 0x7f));
 
 			case 0x4212: // HVBJOY
-				if (CPU.PCBase)
-					CPU.WaitAddress = CPU.PCBase + Registers.PCw;
 				return (REGISTER_4212() | (OpenBus & 0x3e));
 
 			case 0x4213: // RDIO
@@ -1749,11 +1758,16 @@ void S9xResetPPU (void)
 	PPU.M7byte = 0;
 }
 
-void S9xResetPPUFast (void)
+uint32	VRAMChanged[VRAM_CHANGED_WORDS];
+
+#ifdef __PSP__
+#include "tile_psp.h"
+// The GU renderer consumes VRAMChanged without updating the flags.
+bool8	TileFlagsStale = TRUE;
+#endif
+
+static void ResetTileFlags (void)
 {
-	PPU.RecomputeClipWindows = TRUE;
-	IPPU.ColorsChanged = TRUE;
-	IPPU.OBJChanged = TRUE;
 	memset(IPPU.TileCached[TILE_2BIT], 0, MAX_2BIT_TILES);
 	memset(IPPU.TileCached[TILE_4BIT], 0, MAX_4BIT_TILES);
 	memset(IPPU.TileCached[TILE_8BIT], 0, MAX_8BIT_TILES);
@@ -1763,8 +1777,70 @@ void S9xResetPPUFast (void)
 	memset(IPPU.TileCached[TILE_4BIT_ODD], 0, MAX_4BIT_TILES);
 }
 
+void S9xInvalidateVRAM (void)
+{
+	ResetTileFlags();
+	memset(VRAMChanged, 0xff, sizeof(VRAMChanged));
+}
+
+void S9xUpdateTileFlags (void)
+{
+#ifdef __PSP__
+	if (TileFlagsStale)
+	{
+		ResetTileFlags();
+		TileFlagsStale = FALSE;
+	}
+
+	// The tiles of the GU renderer will miss the changes consumed here.
+	tile_askforreset();
+#endif
+
+	for (int w = 0; w < VRAM_CHANGED_WORDS; w++)
+	{
+		uint32	changed = VRAMChanged[w];
+
+		if (!changed)
+			continue;
+
+		VRAMChanged[w] = 0;
+
+		for (int t2 = w << 5; changed; t2++, changed >>= 1)
+		{
+			if (!(changed & 1))
+				continue;
+
+			int	t4 = t2 >> 1;
+
+			IPPU.TileCached[TILE_2BIT][t2] = FALSE;
+			IPPU.TileCached[TILE_4BIT][t4] = FALSE;
+			IPPU.TileCached[TILE_8BIT][t2 >> 2] = FALSE;
+			// Tiles of the hires modes also use the tile after them
+			IPPU.TileCached[TILE_2BIT_EVEN][t2] = FALSE;
+			IPPU.TileCached[TILE_2BIT_EVEN][(t2 - 1) & (MAX_2BIT_TILES - 1)] = FALSE;
+			IPPU.TileCached[TILE_2BIT_ODD] [t2] = FALSE;
+			IPPU.TileCached[TILE_2BIT_ODD] [(t2 - 1) & (MAX_2BIT_TILES - 1)] = FALSE;
+			IPPU.TileCached[TILE_4BIT_EVEN][t4] = FALSE;
+			IPPU.TileCached[TILE_4BIT_EVEN][(t4 - 1) & (MAX_4BIT_TILES - 1)] = FALSE;
+			IPPU.TileCached[TILE_4BIT_ODD] [t4] = FALSE;
+			IPPU.TileCached[TILE_4BIT_ODD] [(t4 - 1) & (MAX_4BIT_TILES - 1)] = FALSE;
+		}
+	}
+}
+
+void S9xResetPPUFast (void)
+{
+	PPU.RecomputeClipWindows = TRUE;
+	IPPU.ColorsChanged = TRUE;
+	IPPU.OBJChanged = TRUE;
+	S9xInvalidateVRAM();
+}
+
 void S9xSoftResetPPU (void)
 {
+#ifdef __PSP__
+	S9xRasterDiscardQueue();
+#endif
 	S9xControlsSoftReset();
 
 	PPU.VMA.High = 0;
@@ -1900,13 +1976,7 @@ void S9xSoftResetPPU (void)
 		memset(&IPPU.Clip[c], 0, sizeof(struct ClipData));
 	IPPU.ColorsChanged = TRUE;
 	IPPU.OBJChanged = TRUE;
-	memset(IPPU.TileCached[TILE_2BIT], 0, MAX_2BIT_TILES);
-	memset(IPPU.TileCached[TILE_4BIT], 0, MAX_4BIT_TILES);
-	memset(IPPU.TileCached[TILE_8BIT], 0, MAX_8BIT_TILES);
-	memset(IPPU.TileCached[TILE_2BIT_EVEN], 0, MAX_2BIT_TILES);
-	memset(IPPU.TileCached[TILE_2BIT_ODD], 0,  MAX_2BIT_TILES);
-	memset(IPPU.TileCached[TILE_4BIT_EVEN], 0, MAX_4BIT_TILES);
-	memset(IPPU.TileCached[TILE_4BIT_ODD], 0,  MAX_4BIT_TILES);
+	S9xInvalidateVRAM();
 	PPU.VRAMReadBuffer = 0; // XXX: FIXME: anything better?
 	GFX.DoInterlace = 0;
 	IPPU.Interlace = FALSE;

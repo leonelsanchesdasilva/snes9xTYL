@@ -128,9 +128,6 @@
 // Number of banks in GSU RAM
 #define FX_RAM_BANKS	4
 
-// Emulate proper R14 ROM access (slower, but safer)
-#define FX_DO_ROMBUFFER
-
 // Address checking (definately slow)
 //#define FX_ADDRESS_CHECK
 
@@ -182,8 +179,6 @@ struct FxRegs_s
 	uint32	vScreenRealHeight;			// 128, 160, 192 or 256
 	uint32	vPrevScreenHeight;
 	uint32	vScreenSize;
-	void	(*pfPlot) (void);
-	void	(*pfRpix) (void);
 
 	uint8	*pvRamBank;					// Pointer to current RAM-bank
 	uint8	*pvRomBank;					// Pointer to current ROM-bank
@@ -217,11 +212,7 @@ struct FxRegs_s
     uint8	bCycleMode;		// 1 = cycle budget (default), 0 = legacy
 };
 
-extern struct FxRegs_s	GSU;
-
-
-
-#define FX_CYC(n)	{ GSU.vCycles += (uint32) (n); }
+extern struct FxRegs_s	GSU S9X_NEAR;
 
 // GSU registers
 #define GSU_R0			0x000
@@ -293,9 +284,6 @@ extern struct FxRegs_s	GSU;
 // Set/Clr Sign and Zero flag
 #define TSZ(num)		TS(S, ((num) & 0x8000)); TS(Z, (!USEX16(num)))
 
-// Clear flags
-#define CLRFLAGS		GSU.vStatusReg &= ~(FLG_ALT1 | FLG_ALT2 | FLG_B); GSU.pvDreg = GSU.pvSreg = &R0
-
 // Read current RAM-Bank
 #define RAM(adr)		GSU.pvRamBank[USEX16(adr)]
 
@@ -308,52 +296,8 @@ extern struct FxRegs_s	GSU;
 // Access data in the current program bank
 #define PRGBANK(idx)	GSU.pvPrgBank[USEX16(idx)]
 
-// Update pipe from ROM, charging the per-byte fetch cost: 1 cycle from the
-// GSU cache (with a one-time 16-byte line-fill charge), 5-6 from ROM/RAM.
-#define FETCHPIPE \
-{ \
-	PIPE = PRGBANK(R15); \
-	uint32 _fca = USEX16(R15 - GSU.vCacheBaseReg); \
-	if (GSU.bCacheActive && _fca < 512) \
-	{ \
-		uint32 _flb = 1U << (_fca >> 4); \
-		if (!(GSU.vCacheMask & _flb)) \
-		{ \
-			GSU.vCacheMask |= _flb; \
-			FX_CYC(GSU.vCostMem << 4); \
-		} \
-		FX_CYC(GSU.vCostCache); \
-	} \
-	else \
-		FX_CYC(GSU.vCostMem); \
-}
-
 // ABS
 #define ABS(x)			((x) < 0 ? -(x) : (x))
-
-// Access source register
-#define SREG			(*GSU.pvSreg)
-
-// Access destination register
-#define DREG			(*GSU.pvDreg)
-
-#ifndef FX_DO_ROMBUFFER
-
-// Don't read R14
-#define READR14
-
-// Don't test and/or read R14
-#define TESTR14
-
-#else
-
-// Read R14
-#define READR14			GSU.vRomBuffer = ROM(R14)
-
-// Test and/or read R14
-#define TESTR14			if (GSU.pvDreg == &R14) READR14
-
-#endif
 
 // Access to registers
 #define R0				GSU.avReg[0]
@@ -392,17 +336,6 @@ extern struct FxRegs_s	GSU;
 #define PLOT_HIGHNIBBLE  (1U << 2) /* 0x04. If set, COLR and GETC instructions will replace the color's low nibble with its high nibble. */
 #define PLOT_FREEZEHIGH  (1U << 3) /* 0x08. If set, COLR and GETC instructions will only modify the low nibble, and 8-bit plotting will only test the low nibble for transparency. */
 #define PLOT_OBJECT      (1U << 4) /* 0x10. If set, CMODE will treat the screen height as if it were 256. Used to draw to sprites. */
-
-// Execute instruction from the pipe, and fetch next byte to the pipe
-#define FX_STEP \
-{ \
-	uint32	vOpcode = (uint32) PIPE; \
-	FETCHPIPE; \
-	(*fx_OpcodeTable[(GSU.vStatusReg & 0x300) | vOpcode])(); \
-}
-
-extern void (*fx_PlotTable[]) (void);
-extern void (*fx_OpcodeTable[]) (void);
 
 // Set this define if branches are relative to the instruction in the delay slot (I think they are)
 #define BRANCH_DELAY_RELATIVE

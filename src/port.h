@@ -41,6 +41,16 @@
 #ifndef _PORT_H_
 #define _PORT_H_
 
+// State that nearly every opcode uses is kept in the small data section. Files
+// compiled with S9X_USE_GP (see the makefile) reach it with one instruction,
+// relative to $gp. That register is not set up on the Media Engine, so files
+// with code that runs there must not define it.
+#ifdef S9X_USE_GP
+#define S9X_NEAR __attribute__((section(".sdata")))
+#else
+#define S9X_NEAR
+#endif
+
 
 //#define __debug_io_gb__
 

@@ -1,17 +1,30 @@
 #include "psp.h"
 
 #include "tile_psp.h"
+#include "prof.h"
+#include "blitter.h"
 
 /*extern "C" */long pg_drawframe;
 
 extern int os9x_vsync,swap_buf,os9x_smoothing,os9x_snesheight;
 extern int os9x_screenLeft,os9x_screenTop,os9x_screenHeight,os9x_screenWidth;
 
+extern int os9x_softrendering,render_timestamp;
+
+// Text over the top right corner of the screen, 7 characters wide. The texture
+// is in VRAM after the tiles, 512 pixels per line.
+#define OVERLAY_TEXTURE ((char*)(0x44000000+OVERLAY_OFFSET))
+#define OVERLAY_W (7*8)
+#define OVERLAY_H (OVERLAY_LINES*8+1)
+static int overlay_valid;
+
 #define SLICE_SIZE 64 // change this to experiment with different page-cache sizes
 //static unsigned short __attribute__((aligned(16))) pixels[512*272];
 
 
 void blit_reinit(void){	
+	ge_queue_sync();
+	overlay_valid=0;
 	sceGuStart(GU_DIRECT,list);	
 	swap_buf=0;
 	sceGuDrawBuffer(GU_PSM_5551,(void*)0,512);
@@ -67,12 +80,14 @@ void blit_init(void){
 	
 	// setup GU	
 	sceGuInit();		
+	ge_queue_init();
 	sceGuDisplay(1);
 	blit_reinit();
 }
 
 void guClear(int dst_w,int dst_h){
 	unsigned int cx,cy;
+	ge_queue_sync();
 	sceGuStart(GU_DIRECT,list);
 	sceGuEnable(GU_SCISSOR_TEST);
 	
@@ -90,18 +105,10 @@ void guClear(int dst_w,int dst_h){
   sceGuSync(0,0);
 }
 
-typedef struct {
-    unsigned int* start;
-    unsigned int* current;
-    int parent_context;
-} GuDisplayList;
-extern GuDisplayList* gu_list; // guInternal.h
-extern int g_cbid;
-
-void guDrawBuffer(u16* video_buffer,int src_w,int src_h,int src_pitch,int dst_w,int dst_h){
+// Fills the current list with the copy to the frame buffer.
+static void guDrawScaled(u16* video_buffer,int src_w,int src_h,int src_pitch,int dst_w,int dst_h){
   unsigned int j,cx,cy;
   struct Vertex* vertices,*vertices_ptr;
-  sceGuStart(GU_DIRECT,list);
   
   /*sceGuOffset(2048 - (480/2),2048 - (272/2));
 	sceGuViewport(2048,2048,480,272);*/
@@ -152,11 +159,73 @@ void guDrawBuffer(u16* video_buffer,int src_w,int src_h,int src_pitch,int dst_w,
   }
   sceGuDrawArray(GU_SPRITES,GU_TEXTURE_16BIT|GU_VERTEX_16BIT|GU_TRANSFORM_2D,vertices_ptr-vertices,0,vertices);
   
-      
+}
+
+static void guDrawOverlay(void){
+  struct Vertex *v;
+
+  sceGuScissor(0,0,480,272);
+  sceGuTexFilter(GU_NEAREST,GU_NEAREST);
+  sceGuTexImage(0,512,128,512,OVERLAY_TEXTURE);
+  v=(struct Vertex*)sceGuGetMemory(2*sizeof(struct Vertex));
+  v[0].u=0;             v[0].v=0;
+  v[0].x=480-OVERLAY_W; v[0].y=0;         v[0].z=0;
+  v[1].u=OVERLAY_W;     v[1].v=OVERLAY_H;
+  v[1].x=480;           v[1].y=OVERLAY_H; v[1].z=0;
+  sceGuDrawArray(GU_SPRITES,GU_TEXTURE_16BIT|GU_VERTEX_16BIT|GU_TRANSFORM_2D,2,0,v);
+}
+
+static void guFinishAndSwap(void){
   sceGuFinish();
+  int prof = prof_enter(PROF_GE);
   sceGuSync(0,0);
-  if (os9x_vsync) sceDisplayWaitVblankStart();
+  prof_leave(prof);
+  if (os9x_vsync) {
+    prof = prof_enter(PROF_WAIT);
+    sceDisplayWaitVblankStart();
+    prof_leave(prof);
+  }
   sceGuSwapBuffers();
   swap_buf^=1;
-	pg_drawframe=swap_buf^1;
+  pg_drawframe=swap_buf^1;
+}
+
+void guDrawBuffer(u16* video_buffer,int src_w,int src_h,int src_pitch,int dst_w,int dst_h){
+  ge_queue_sync();
+  sceGuStart(GU_DIRECT,list);
+  guDrawScaled(video_buffer,src_w,src_h,src_pitch,dst_w,dst_h);
+  guFinishAndSwap();
+}
+
+void guDrawFrame(u16* video_buffer,int src_w,int src_h,int src_pitch,int dst_w,int dst_h){
+  if (os9x_softrendering<2) {
+    // The CPU draws the next frame over this one.
+    ge_queue_sync();
+    sceGuStart(GU_DIRECT,list);
+    guDrawScaled(video_buffer,src_w,src_h,src_pitch,dst_w,dst_h);
+    if (os9x_showfps && overlay_valid) guDrawOverlay();
+    guFinishAndSwap();
+    return;
+  }
+
+  // At most one frame is queued, and it has to leave the frame buffer that
+  // this one goes to.
+  ge_queue_wait_flip();
+  ge_list_begin(render_timestamp);
+  guDrawScaled(video_buffer,src_w,src_h,src_pitch,dst_w,dst_h);
+  if (os9x_showfps && overlay_valid) guDrawOverlay();
+  ge_list_end(1);
+  swap_buf^=1;
+  pg_drawframe=swap_buf^1;
+}
+
+int guOverlayValid(void){
+  return overlay_valid;
+}
+
+void guSetOverlayLine(int line,const char *str){
+  // The rest of the line, and with the first one everything, becomes black.
+  if (line==0) memset(OVERLAY_TEXTURE,0,512*2*128);
+  pgPrintTexture(OVERLAY_TEXTURE,0,line,0xffff,str);
+  overlay_valid=1;
 }

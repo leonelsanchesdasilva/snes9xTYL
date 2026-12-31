@@ -1172,6 +1172,10 @@ void S9xFreezeToStream (STREAM stream)
 	char	buffer[8192];
 	uint8	*soundsnapshot = new uint8[SPC_SAVE_STATE_BLOCK_SIZE];
 
+#ifdef __PSP__
+	S9xRasterCommit();
+#endif
+
 	sprintf(buffer, "%s:%04d\n", SNAPSHOT_MAGIC, SNAPSHOT_VERSION);
 	WRITE_STREAM(buffer, strlen(buffer), stream);
 
@@ -1698,6 +1702,7 @@ int S9xUnfreezeFromStream (STREAM stream)
 		CPU.Flags |= old_flags & (DEBUG_MODE_FLAG | TRACE_FLAG | SINGLE_STEP_FLAG | FRAME_ADVANCE_FLAG);
 		ICPU.ShiftedPB = Registers.PB << 16;
 		ICPU.ShiftedDB = Registers.DB << 16;
+		S9xUpdateROMSpeed();
 		S9xSetPCBase(Registers.PBPC);
 		S9xUnpackStatus();
 		if(version < SNAPSHOT_VERSION_IRQ_2018)
@@ -1710,6 +1715,11 @@ int S9xUnfreezeFromStream (STREAM stream)
 		CPU.InDMA = CPU.InHDMA = FALSE;
 		CPU.InDMAorHDMA = CPU.InWRAMDMAorHDMA = FALSE;
 		CPU.HDMARanInDMA = 0;
+
+	#ifdef __PSP__
+		S9xRasterDiscardQueue();
+		PPU.RecomputeClipWindows = TRUE;
+	#endif
 
 		S9xFixColourBrightness();
 		S9xBuildDirectColourMaps();
@@ -1729,12 +1739,6 @@ int S9xUnfreezeFromStream (STREAM stream)
 		S9xSetCPU(hdma_byte, 0x420c);*/
 
 		S9xControlPostLoadState(&ctl_snap);
-
-		if (local_superfx)
-		{
-			GSU.pfPlot = fx_PlotTable[GSU.vMode];
-			GSU.pfRpix = fx_PlotTable[GSU.vMode + 5];
-		}
 
 		if (local_sa1 && local_sa1_registers)
 		{

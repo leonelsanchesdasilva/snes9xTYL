@@ -23,12 +23,10 @@ void S9xComputeClipWindows (void);
 extern int os9x_fastsprite;
 extern uint32 odd_high[4][16], odd_low[4][16], even_high[4][16], even_low[4][16];
 extern void pspS9xUpdateScreen (void);
-extern void pspS9xUpdateScreenFix (void);
+extern void pspS9xBlankScreen (void);
 extern "C" void psp_log_boot_stage(const char *stage);
 extern "C" void pgFillAllvram(unsigned long color);
-extern uint32 g_prof_gu_us, g_prof_gu_calls;
-extern int os9x_showfps;
-extern "C" unsigned int sceKernelGetSystemTimeLow(void);
+#include "psp/prof.h"
 void S9xSetupOBJ (void);
 #endif
 
@@ -222,6 +220,10 @@ void S9xBuildDirectColourMaps (void)
 	for (uint32 p = 0; p < 8; p++)
 		for (uint32 c = 0; c < 256; c++)
 			DirectColourMaps[p][c] = BUILD_PIXEL(IPPU.XB[((c & 7) << 2) | ((p & 1) << 1)], IPPU.XB[((c & 0x38) >> 1) | (p & 2)], IPPU.XB[((c & 0xc0) >> 3) | (p & 4)]);
+
+#ifdef __PSP__
+	IPPU.DirectColourMapsNeedRebuild = FALSE;
+#endif
 }
 
 void S9xStartScreenRefresh (void)
@@ -248,8 +250,18 @@ void S9xStartScreenRefresh (void)
 		PPU.RecomputeClipWindows = TRUE;
 		IPPU.PreviousLine = IPPU.CurrentLine = 0;
 
-		memset(GFX.ZBuffer, 0, GFX.ScreenSize);
-		memset(GFX.SubZBuffer, 0, GFX.ScreenSize);
+	#ifdef __PSP__
+		S9xRasterRestart();
+	#endif
+
+	#ifdef __PSP__
+		// The GU renderer has its own depth buffer in VRAM.
+		if (os9x_softrendering < 2)
+	#endif
+		{
+			memset(GFX.ZBuffer, 0, GFX.ScreenSize);
+			memset(GFX.SubZBuffer, 0, GFX.ScreenSize);
+		}
 	}
 
 	if (++IPPU.FrameCount == (uint32)Memory.ROMFramesPerSecond)
@@ -338,6 +350,10 @@ void S9xEndScreenRefresh (void)
 
 void RenderLine (uint8 C)
 {
+#ifdef __PSP__
+	S9xRasterCommit();
+#endif
+
 	if (IPPU.RenderThisFrame)
 	{
 		LineData[C].BG[0].VOffset = PPU.BG[0].VOffset + 1;
@@ -595,22 +611,96 @@ void S9xSetupOBJ (void)
 }
 #endif
 
+#ifdef __PSP__
+// Each pass has a fixed cost, so a game that forces a flush on nearly every
+// line (palette or mosaic HDMA) would stall. After this many passes in a frame,
+// wait for a minimum number of lines; those use the later register values.
+#define GU_FREE_PASSES	24
+#define GU_MIN_LINES	8
+
+static void UpdateScreenGU (void)
+{
+	static int	passes = 0;
+	int			lines = IPPU.CurrentLine - IPPU.PreviousLine;
+
+	if (IPPU.PreviousLine == 0)
+		passes = 0;
+
+	GFX.StartY = IPPU.PreviousLine;
+	if ((GFX.EndY = IPPU.CurrentLine - 1) >= PPU.ScreenHeight)
+		GFX.EndY = PPU.ScreenHeight - 1;
+
+	if (GFX.StartY <= GFX.EndY)
+	{
+		GPUPack.GFX.StartY = GFX.StartY;
+		GPUPack.GFX.EndY = GFX.EndY;
+
+		if (PPU.ForcedBlanking)
+		{
+			ProfScope prof(PROF_GU);
+			g_prof_gu_calls++;
+			pspS9xBlankScreen();
+		}
+		else
+		{
+			S9xRasterSplit();
+
+			if (passes >= GU_FREE_PASSES && lines < GU_MIN_LINES && IPPU.CurrentLine < PPU.ScreenHeight)
+				return;
+			passes++;
+
+			if (IPPU.OBJChanged || IPPU.InterlaceOBJ)
+			{
+				S9xSetupOBJ();
+				IPPU.OBJChanged = FALSE;
+			}
+
+			GPUPack.GFX.r2131 = Memory.FillRAM[0x2131];
+			GPUPack.GFX.r212c = Memory.FillRAM[0x212c];
+			GPUPack.GFX.r212d = Memory.FillRAM[0x212d];
+			GPUPack.GFX.r2130 = Memory.FillRAM[0x2130];
+			GPUPack.GFX.Pseudo = (Memory.FillRAM[0x2133] & 8) != 0 &&
+				(GPUPack.GFX.r212c & 15) != (GPUPack.GFX.r212d & 15) &&
+				(GPUPack.GFX.r2131 & 0x3f) == 0;
+
+			static bool logged_nonblank = false;
+			if (!logged_nonblank)
+			{
+				logged_nonblank = true;
+				psp_log_boot_stage("FirstNonBlank_GU\n");
+				pspS9xUpdateScreen();
+				psp_log_boot_stage("FirstNonBlank_Done\n");
+				pgFillAllvram(0);
+			}
+			else
+			{
+				ProfScope prof(PROF_GU);
+				g_prof_gu_calls++;
+				pspS9xUpdateScreen();
+			}
+		}
+	}
+
+	IPPU.PreviousLine = IPPU.CurrentLine;
+	S9xRasterRestart();
+}
+#endif
+
 void S9xUpdateScreen (void)
 {
 #ifdef __PSP__
-	if (os9x_softrendering < 2)
+	if (os9x_softrendering >= 2)
 	{
-		if (IPPU.OBJChanged || IPPU.InterlaceOBJ)
-			SetupOBJ();
-		PPU.RangeTimeOver |= GFX.OBJLines[GFX.EndY].RTOFlags;
+		UpdateScreenGU();
+		return;
 	}
-#else
+#endif
+
 	if (IPPU.OBJChanged || IPPU.InterlaceOBJ)
 		SetupOBJ();
 
 	// XXX: Check ForceBlank? Or anything else?
 	PPU.RangeTimeOver |= GFX.OBJLines[GFX.EndY].RTOFlags;
-#endif
 
 	GFX.StartY = IPPU.PreviousLine;
 	if ((GFX.EndY = IPPU.CurrentLine - 1) >= PPU.ScreenHeight)
@@ -621,53 +711,13 @@ void S9xUpdateScreen (void)
 		// If force blank, may as well completely skip all this. We only did
 		// the OBJ because (AFAWK) the RTO flags are updated even during force-blank.
 
+		S9xUpdateTileFlags();
+
 		if (PPU.RecomputeClipWindows)
 		{
 			S9xComputeClipWindows();
 			PPU.RecomputeClipWindows = FALSE;
 		}
-
-#ifdef __PSP__
-		if (os9x_softrendering >= 2)
-		{
-			if (IPPU.CurrentLine < PPU.ScreenHeight && (GFX.EndY - GFX.StartY + 1) < 32)
-				return;
-			if (IPPU.OBJChanged || IPPU.InterlaceOBJ)
-			{
-				S9xSetupOBJ();
-				IPPU.OBJChanged = FALSE;
-			}
-			GPUPack.GFX.StartY = GFX.StartY;
-			GPUPack.GFX.EndY = GFX.EndY;
-			GPUPack.GFX.FixedColour = GFX.FixedColour;
-			GPUPack.GFX.r2131 = Memory.FillRAM[0x2131];
-			GPUPack.GFX.r212c = Memory.FillRAM[0x212c];
-			GPUPack.GFX.r212d = Memory.FillRAM[0x212d];
-			GPUPack.GFX.r2130 = Memory.FillRAM[0x2130];
-			GPUPack.GFX.Pseudo = (Memory.FillRAM[0x2133] & 8) != 0 &&
-				(GPUPack.GFX.r212c & 15) != (GPUPack.GFX.r212d & 15) &&
-				(GPUPack.GFX.r2131 & 0x3f) == 0;
-			static bool logged_nonblank = false;
-			if (!logged_nonblank)
-			{
-				logged_nonblank = true;
-				psp_log_boot_stage("FirstNonBlank_GU\n");
-				uint32 t0 = os9x_showfps ? sceKernelGetSystemTimeLow() : 0;
-				pspS9xUpdateScreen();
-				if (os9x_showfps) { g_prof_gu_us += sceKernelGetSystemTimeLow() - t0; g_prof_gu_calls++; }
-				psp_log_boot_stage("FirstNonBlank_Done\n");
-				pgFillAllvram(0);
-			}
-			else
-			{
-				uint32 t0 = os9x_showfps ? sceKernelGetSystemTimeLow() : 0;
-				pspS9xUpdateScreen();
-				if (os9x_showfps) { g_prof_gu_us += sceKernelGetSystemTimeLow() - t0; g_prof_gu_calls++; }
-			}
-			IPPU.PreviousLine = IPPU.CurrentLine;
-			return;
-		}
-#endif
 
 		if (!IPPU.DoubleWidthPixels && (PPU.BGMode == 5 || PPU.BGMode == 6 || IPPU.PseudoHires))
 		{

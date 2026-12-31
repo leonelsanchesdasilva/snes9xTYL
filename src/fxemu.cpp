@@ -8,6 +8,9 @@
 #include "memmap.h"
 #include "fxinst.h"
 #include "fxemu.h"
+#ifdef __PSP__
+#include "psp/prof.h"
+#endif
 
 static void FxReset (struct FxInfo_s *);
 static void fx_readRegisterSpace (void);
@@ -147,6 +150,9 @@ void S9xSuperFXExec (void)
 {
 	if ((Memory.FillRAM[0x3000 + GSU_SFR] & FLG_G) && (Memory.FillRAM[0x3000 + GSU_SCMR] & 0x18) != 0)
 	{
+	#ifdef __PSP__
+		ProfScope prof(PROF_GSU);
+	#endif
         int	cs = Memory.FillRAM[0x3000 + GSU_CLSR] & 1;
 
 		if (GSU.bCycleMode)
@@ -339,14 +345,6 @@ static void fx_readRegisterSpace (void)
 
 	if (GSU.pvScreenBase + GSU.vScreenSize > GSU.pvRam + (GSU.nRamBanks * 65536))
 		GSU.pvScreenBase = GSU.pvRam + (GSU.nRamBanks * 65536) - GSU.vScreenSize;
-
-	GSU.pfPlot = fx_PlotTable[GSU.vMode];
-	GSU.pfRpix = fx_PlotTable[GSU.vMode + 5];
-
-	fx_OpcodeTable[0x04c] = GSU.pfPlot;
-	fx_OpcodeTable[0x14c] = GSU.pfRpix;
-	fx_OpcodeTable[0x24c] = GSU.pfPlot;
-	fx_OpcodeTable[0x34c] = GSU.pfRpix;
 
 	fx_computeScreenPointers();
 
@@ -682,14 +680,6 @@ static void FxFlushCache (void)
 	GSU.bCacheActive = FALSE;
 	GSU.vCacheMask = 0;
 	//GSU.vPipe = 0x1;
-}
-
-void fx_flushCache (void)
-{
-	//fx_restoreCache();
-	GSU.vCacheFlags = 0;
-	GSU.bCacheActive = FALSE;
-	GSU.vCacheMask = 0;
 }
 
 /*

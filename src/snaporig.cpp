@@ -287,6 +287,10 @@ static int ReadOrigSnapshot (STREAM snap)
     PPU.CGFLIPRead = OrigPPU.CGFLIPRead;
     PPU.Need16x8Mulitply = OrigPPU.Need16x8Mulitply;
 
+#ifdef __PSP__
+    S9xRasterDiscardQueue ();
+    PPU.RecomputeClipWindows = TRUE;
+#endif
     IPPU.ColorsChanged = TRUE;
     IPPU.OBJChanged = TRUE;
     S9xFixColourBrightness ();
@@ -412,6 +416,8 @@ static int ReadOrigSnapshot (STREAM snap)
     S9xFixSoundAfterSnapshotLoad (1);
     ICPU.ShiftedPB = Registers.PB << 16;
     ICPU.ShiftedDB = Registers.DB << 16;
+    S9xUpdateROMSpeed ();
+    S9xInvalidateVRAM ();
     S9xSetPCBase (ICPU.ShiftedPB + Registers.PC);
     S9xUnpackStatus ();
     S9xFixCycles ();

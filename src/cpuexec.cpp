@@ -17,9 +17,132 @@
 #include "missing.h"
 #endif
 
+#ifdef __PSP__
+#include "psp/prof.h"
+#endif
+
 static inline void S9xReschedule (void);
 
-void S9xMainLoop (void)
+// Advance the CPU clock to the next point where something outside the CPU can
+// happen: an H-event or the H/V IRQ timer, whichever comes first. Does nothing
+// if an interrupt is already on its way.
+void S9xSkipToNextEvent (void)
+{
+	if (CPU.NMIPending || CPU.IRQLine || CPU.IRQExternal || Timings.IRQFlagChanging)
+		return;
+
+	int32	target = CPU.NextEvent;
+	if (Timings.NextIRQTimer < target)
+		target = Timings.NextIRQTimer;
+
+	if (target > CPU.Cycles)
+	{
+	#ifdef __PSP__
+		g_prof_idle_cycles += target - CPU.Cycles;
+	#endif
+		CPU.Cycles = target;
+	}
+}
+
+// True if the CPU itself (in an interrupt handler), DMA or an H-event is the
+// only thing that can change what this address reads as: work RAM, plus
+// $4210-$4212. APU ports and coprocessor-shared memory must not be added here.
+static inline bool IdleAddress (uint32 address)
+{
+	uint32	bank = (address >> 16) & 0xff;
+
+	address &= 0xffff;
+	if (bank == 0x7e || bank == 0x7f)
+		return (true);
+	if (bank & 0x40)
+		return (false);
+	return (address < 0x2000 || (address >= 0x4210 && address <= 0x4212));
+}
+
+// Called on a taken short backward branch. If the loop body only loads and
+// compares idle addresses, every pass gives the same result until the next
+// event, so go straight there. Any other instruction rejects the loop.
+void S9xCheckIdleLoop (uint16 target)
+{
+	if (!CPU.PCBase)
+		return;
+
+	const uint8	*body = CPU.PCBase + target;
+	int			left = (int) Registers.PCw - (int) target - 2;
+
+	while (left > 0)
+	{
+		int		length;
+		uint32	address;
+
+		switch (*body)
+		{
+			case 0x24: case 0xa4: case 0xa5: case 0xa6:		// BIT LDY LDA LDX dp
+			case 0xc4: case 0xc5: case 0xe4:				// CPY CMP CPX dp
+				length = 2;
+				address = (Registers.D.W + body[1]) & 0xffff;
+				break;
+
+			case 0x2c: case 0xac: case 0xad: case 0xae:		// BIT LDY LDA LDX abs
+			case 0xcc: case 0xcd: case 0xec:				// CPY CMP CPX abs
+				length = 3;
+				address = ICPU.ShiftedDB | body[1] | (body[2] << 8);
+				break;
+
+			case 0xaf: case 0xcf:							// LDA CMP long
+				length = 4;
+				address = body[1] | (body[2] << 8) | (body[3] << 16);
+				break;
+
+			case 0x29: case 0x89: case 0xc9:				// AND BIT CMP #
+				length = CheckMemory() ? 2 : 3;
+				address = 0;
+				break;
+
+			case 0xc0: case 0xe0:							// CPY CPX #
+				length = CheckIndex() ? 2 : 3;
+				address = 0;
+				break;
+
+			default:
+				return;
+		}
+
+		if (!IdleAddress(address))
+			return;
+
+		body += length;
+		left -= length;
+	}
+
+	if (left == 0)
+		S9xSkipToNextEvent();
+}
+
+uint32 S9xCatchUpEvents (uint32 value)
+{
+	do
+		S9xDoHEventProcessing();
+	while (CPU.Cycles >= CPU.NextEvent);
+
+	return (value);
+}
+
+// A stopped CPU never spends the cycles that would trigger the next event.
+void S9xCheckDeadlock (void)
+{
+	if (CPU.Cycles > 1000000)
+	{
+		Settings.StopEmulation = true;
+		CPU.Flags |= HALTED_FLAG | SCAN_KEYS_FLAG;
+		S9xMessage(S9X_FATAL_ERROR, 0, "CPU is deadlocked");
+	}
+}
+
+// SA1Active is a template parameter so that games without the SA-1 do not test
+// for it after every instruction.
+template<bool SA1Active>
+static void MainLoop (void)
 {
 	#define CHECK_FOR_IRQ_CHANGE() \
 	if (Timings.IRQFlagChanging) \
@@ -36,14 +159,15 @@ void S9xMainLoop (void)
 		Timings.IRQFlagChanging = IRQ_NONE; \
 	}
 
-	if (CPU.Flags & SCAN_KEYS_FLAG)
-	{
-		CPU.Flags &= ~SCAN_KEYS_FLAG;
-		S9xMovieUpdate();
-	}
-
 	for (;;)
 	{
+	#ifndef DEBUGGER
+		// Everything between here and "execute" is only for interrupts, the end
+		// of a frame and WAI.
+		if (S9X_LIKELY(!(CPU.Pending | Timings.IRQFlagChanging | (CPU.Flags & SCAN_KEYS_FLAG)) && CPU.Cycles < Timings.NextIRQTimer))
+			goto execute;
+	#endif
+
 		if (CPU.NMIPending)
 		{
 			#ifdef DEBUGGER
@@ -137,18 +261,18 @@ void S9xMainLoop (void)
 		}
 		if (CPU.WaitingForInterrupt)
 		{
-#ifdef __PSP__
-			if (CPU.NextEvent > CPU.Cycles)
-				CPU.Cycles = CPU.NextEvent;
-			else
+			int32	before = CPU.Cycles;
+
+			S9xSkipToNextEvent();
+			if (CPU.Cycles == before)
 				CPU.Cycles += ONE_CYCLE;
-#else
-			CPU.Cycles += ONE_CYCLE;
-#endif
 			while (CPU.Cycles >= CPU.NextEvent)
 				S9xDoHEventProcessing();
 		}
 		else
+	#ifndef DEBUGGER
+	execute:
+	#endif
 		{
 			uint8				Op;
 			struct	SOpcodes	*Opcodes;
@@ -158,14 +282,6 @@ void S9xMainLoop (void)
 				Op = CPU.PCBase[Registers.PCw];
 				CPU.Cycles += CPU.MemSpeed;
 				Opcodes = ICPU.S9xOpcodes;
-
-				if (CPU.Cycles > 1000000)
-				{
-					Settings.StopEmulation = true;
-					CPU.Flags |= HALTED_FLAG;
-					S9xMessage(S9X_FATAL_ERROR, 0, "CPU is deadlocked");
-					return;
-				}
 			}
 			else
 			{
@@ -174,7 +290,10 @@ void S9xMainLoop (void)
 				Opcodes = S9xOpcodesSlow;
 			}
 
-			if ((Registers.PCw & MEMMAP_MASK) + ICPU.S9xOpLengths[Op] >= MEMMAP_BLOCK_SIZE)
+			// Instructions have at most 4 bytes, so look up the length only for
+			// the last 4 of a block.
+			if (!S9X_LIKELY((Registers.PCw & MEMMAP_MASK) < MEMMAP_BLOCK_SIZE - 4) &&
+				(Registers.PCw & MEMMAP_MASK) + ICPU.S9xOpLengths[Op] >= MEMMAP_BLOCK_SIZE)
 			{
 				uint8	*oldPCBase = CPU.PCBase;
 
@@ -187,9 +306,23 @@ void S9xMainLoop (void)
 			(*Opcodes[Op].S9xOpcode)();
 		}
 
-		if (Settings.SA1 && CPU.V_Counter < Timings.V_Max)
+		if (SA1Active && CPU.V_Counter < Timings.V_Max)
 			S9xSA1MainLoop();
 	}
+}
+
+void S9xMainLoop (void)
+{
+	if (CPU.Flags & SCAN_KEYS_FLAG)
+	{
+		CPU.Flags &= ~SCAN_KEYS_FLAG;
+		S9xMovieUpdate();
+	}
+
+	if (Settings.SA1)
+		MainLoop<true>();
+	else
+		MainLoop<false>();
 
 	S9xPackStatus();
 }

@@ -19,7 +19,7 @@
 #ifdef SA1_OPCODES
 #define AddCycles(n)	{ SA1.Cycles += (n); }
 #else
-#define AddCycles(n)	{ CPU.Cycles += (n); while (CPU.Cycles >= CPU.NextEvent) S9xDoHEventProcessing(); }
+#define AddCycles(n)	{ CPU.Cycles += (n); if (CPU.Cycles >= CPU.NextEvent) S9xCatchUpEvents(0); }
 #endif
 
 #include "cpuaddr.h"
@@ -3330,6 +3330,9 @@ static void OpDB (void)
 {
 	Registers.PCw--;
 	CPU.Flags |= DEBUG_MODE_FLAG | HALTED_FLAG;
+#ifndef SA1_OPCODES
+	S9xCheckDeadlock();
+#endif
 }
 
 /* WDM (Reserved S9xOpcode) ************************************************ */
@@ -3340,6 +3343,45 @@ extern FILE	*trace, *trace2;
 
 static void Op42 (void)
 {
+	// snesadvance.dat speedhacks overwrite the opcode of an idle loop's branch
+	// with $42. The operand's high nibble is the original branch opcode and
+	// its low nibble the displacement (-16 to -1).
+	if (Settings.SNESAdvanceHack)
+	{
+		uint8	operand = Immediate8Slow(READ);
+		bool8	taken;
+
+		switch (operand & 0xf0)
+		{
+			case 0x10: taken = !CheckNegative(); break;
+			case 0x30: taken =  CheckNegative(); break;
+			case 0x50: taken = !CheckOverflow(); break;
+			case 0x70: taken =  CheckOverflow(); break;
+			case 0x80: taken =  TRUE;            break;
+			case 0x90: taken = !CheckCarry();    break;
+			case 0xb0: taken =  CheckCarry();    break;
+			case 0xd0: taken = !CheckZero();     break;
+			case 0xf0: taken =  CheckZero();     break;
+			default:   return;	// a real WDM
+		}
+
+		if (taken)
+		{
+			uint16	target = Registers.PCw + (int8) (0xf0 | (operand & 0x0f));
+
+			AddCycles(ONE_CYCLE);
+		#ifndef SA1_OPCODES
+			S9xSkipToNextEvent();
+		#endif
+			if ((Registers.PCw & ~MEMMAP_MASK) != (target & ~MEMMAP_MASK))
+				S9xSetPCBase(ICPU.ShiftedPB + target);
+			else
+				Registers.PCw = target;
+		}
+
+		return;
+	}
+
 #ifdef DEBUGGER
 	uint8	byte = (uint8) S9xGetWord(Registers.PBPC);
 #else

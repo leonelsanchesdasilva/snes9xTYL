@@ -30,7 +30,7 @@ struct SICPU
 	uint32	FrameAdvanceCount;
 };
 
-extern struct SICPU		ICPU;
+extern struct SICPU		ICPU S9X_NEAR;
 
 extern struct SOpcodes	S9xOpcodesE1[256];
 extern struct SOpcodes	S9xOpcodesM1X1[256];
@@ -47,6 +47,9 @@ void S9xMainLoop (void);
 void S9xReset (void);
 void S9xSoftReset (void);
 void S9xDoHEventProcessing (void);
+void S9xSkipToNextEvent (void);
+void S9xCheckDeadlock (void);
+void S9xCheckIdleLoop (uint16 target);
 
 static inline void S9xUnpackStatus (void)
 {

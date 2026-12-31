@@ -46,6 +46,7 @@ void pgPrintSel(unsigned long x,unsigned long y,unsigned long color,char *str);
 void pgPrintBG(unsigned long x,unsigned long y,unsigned long color,const char *str);
 void pgPrintBGRev(unsigned long x,unsigned long y,unsigned long color,const char *str);
 void pgPrintAllBG(unsigned long x,unsigned long y,unsigned long color,const char *str);
+void pgPrintTexture(char *texture,unsigned long x,unsigned long y,unsigned long color,const char *str);
 void pgPrint4(unsigned long x,unsigned long y,unsigned long color,unsigned long color2,const char *str);
 void pgFillvram(unsigned long color);
 void pgFillAllvram(unsigned long color);

@@ -1,3 +1,4 @@
+#include "ge_queue.h"
 #include "psp.h"
 
 #include <pspge.h>
@@ -264,6 +265,7 @@ void fx_init() {
 	indices=(unsigned short *)( ((int)indices_)|0x40000000);
 	
 	// setup GU
+	ge_queue_sync();
 	sceGuStart(GU_DIRECT,list);
 	//sceGuDrawBuffer(GU_PSM_5551,(void*)0,512);
 	//sceGuDispBuffer(480,272,(void*)FRAMESIZE,512);
@@ -305,6 +307,7 @@ void fx_main(void *drawbuffer) {
 	sceKernelLibcGettimeofday( &now, 0 );
 	val=(now.tv_usec+now.tv_sec*1000000)>>16;
 	
+	ge_queue_sync();
 	sceGuStart(GU_DIRECT,list);
 	
 	//set draw buffer

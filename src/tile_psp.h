@@ -45,7 +45,6 @@
 
 #define TILE_PREAMBLE 
 
-#define TILE_CACHE_RESET_ASK_MAX 0 //0 for never
 #define TILE_CACHE_SIZE 4096
 //#define TILE_CACHE_TEXTURES_SIZE (TILE_CACHE_SIZE/(64*64))
 
@@ -80,7 +79,7 @@ struct VertexCol
 
 /***********************************/
 extern u8 *tile_texture[3]; //3 textures, for 3 bits mode (2,4,8 / pixels)
-extern u32 tile_cache_reset,tile_cached[3],tile_resetask;
+extern u32 tile_cache_reset,tile_cached[3];
 extern tile_cache_t *tile_cache_first_free[3];
 /***********************************/
 
@@ -92,43 +91,11 @@ void tile_init_cache();
 void tile_reset_cache();
 #endif
 
-void tile_askforreset(s32 addr);
+// drop all tiles at the next rendering pass
+void tile_askforreset();
+// drop the tiles that changed in VRAM since the last rendering pass
+void tile_update_cache();
 void tile_clean_cache(int cache_num,int delay);
 /***********************************/
 
-#undef GFX_TILE_ME
-#ifdef GFX_TILE_ME
-typedef struct 
-{
-	int TileAddress;
-	int TileShift;
-	int NameSelect;
-	int DirectColourMode;
-	int PaletteMask;
-	int PaletteShift;
-	int StartPalette;
-
-	struct Vertex *vertices_ptr[3];
-
-	int count;
-	int current_bitshift;
-	bool8 owner_order_end;
-	bool8 me_job_end;
-	char sp[2];
-	struct {
-			uint32 Tile; s32 x;s32 y;
-		        uint32 StartPixel; uint32 Width;
-		        uint32 StartLine; uint32 LineCount;int realZ2;
-				int type;
-	} ArgMent[1000];
-}SME_GFX;
-extern SME_GFX* ME_GFX;
-  //GPUPack.BG.TileAddress  GPUPack.BG.TileShift;
-  //GPUPack.BG.NameSelect; 
-  //GPUPack.BG.TileShift;
-  //GPUPack.BG.DirectColourMode;     
-  //GPUPack.BG.PaletteMask  GPUPack.BG.PaletteShift GPUPack.BG.StartPalette;
 #endif
-
-#endif
-

@@ -139,15 +139,24 @@ struct SCPUState
 	int32	PrevCycles;
 	int32	V_Counter;
 	uint8	*PCBase;
-	bool8	NMIPending;
-	bool8	IRQLine;
+	// Reasons to leave the fast path of the main loop, testable as one word.
+	union
+	{
+		struct
+		{
+			bool8	NMIPending;
+			bool8	IRQLine;
+			bool8	IRQExternal;
+			bool8	WaitingForInterrupt;
+		};
+		uint32	Pending;
+	};
 	bool8	IRQTransition;
 	bool8	IRQLastState;
-	bool8	IRQExternal;
 	int32	IRQPending;
 	int32	MemSpeed;
 	int32	MemSpeedx2;
-	int32	FastROMSpeed;
+	int32	FastROMSpeed;	// cycles per access in banks $80-$FF, from $420D
 	bool8	InDMA;
 	bool8	InHDMA;
 	bool8	InDMAorHDMA;
@@ -156,7 +165,6 @@ struct SCPUState
 	int32	CurrentDMAorHDMAChannel;
 	uint8	WhichEvent;
 	int32	NextEvent;
-	bool8	WaitingForInterrupt;
 	uint32	AutoSaveTimer;
 	bool8	SRAMModified;
 #ifdef __PSP__
@@ -420,9 +428,9 @@ void S9xClearPause(uint32);
 void S9xExit(void);
 void S9xMessage(int, int, const char *);
 
-extern struct SSettings			Settings;
-extern struct SCPUState			CPU;
-extern struct STimings			Timings;
+extern struct SSettings			Settings S9X_NEAR;
+extern struct SCPUState			CPU S9X_NEAR;
+extern struct STimings			Timings S9X_NEAR;
 extern struct SSNESGameFixes	SNESGameFixes;
 extern char						String[513];
 
