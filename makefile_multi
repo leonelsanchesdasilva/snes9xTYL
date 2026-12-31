@@ -123,6 +123,7 @@ include $(PSPSDK)/lib/build.mak
 # The most used functions come first, in an order that keeps those that run
 # together from evicting each other from the instruction cache. The SA-1 core has
 # functions with the same names as the main CPU core.
+# To update the order after larger changes, see tools/function_order/README.md.
 FUNCTION_ORDER = $(SRC_DIR)/psp/function_order.txt
 LINKFILE = $(OUT_DIR)/linkfile.prx
 LDFLAGS := $(subst -T$(PSPSDK)/lib/linkfile.prx,-T$(LINKFILE),$(LDFLAGS))
