@@ -119,7 +119,30 @@ void S9xCheckIdleLoop (uint16 target)
 		S9xSkipToNextEvent();
 }
 
-void S9xMainLoop (void)
+uint32 S9xCatchUpEvents (uint32 value)
+{
+	do
+		S9xDoHEventProcessing();
+	while (CPU.Cycles >= CPU.NextEvent);
+
+	return (value);
+}
+
+// A stopped CPU never spends the cycles that would trigger the next event.
+void S9xCheckDeadlock (void)
+{
+	if (CPU.Cycles > 1000000)
+	{
+		Settings.StopEmulation = true;
+		CPU.Flags |= HALTED_FLAG | SCAN_KEYS_FLAG;
+		S9xMessage(S9X_FATAL_ERROR, 0, "CPU is deadlocked");
+	}
+}
+
+// SA1Active is a template parameter so that games without the SA-1 do not test
+// for it after every instruction.
+template<bool SA1Active>
+static void MainLoop (void)
 {
 	#define CHECK_FOR_IRQ_CHANGE() \
 	if (Timings.IRQFlagChanging) \
@@ -136,14 +159,15 @@ void S9xMainLoop (void)
 		Timings.IRQFlagChanging = IRQ_NONE; \
 	}
 
-	if (CPU.Flags & SCAN_KEYS_FLAG)
-	{
-		CPU.Flags &= ~SCAN_KEYS_FLAG;
-		S9xMovieUpdate();
-	}
-
 	for (;;)
 	{
+	#ifndef DEBUGGER
+		// Everything between here and "execute" is only for interrupts, the end
+		// of a frame and WAI.
+		if (S9X_LIKELY(!(CPU.Pending | Timings.IRQFlagChanging | (CPU.Flags & SCAN_KEYS_FLAG)) && CPU.Cycles < Timings.NextIRQTimer))
+			goto execute;
+	#endif
+
 		if (CPU.NMIPending)
 		{
 			#ifdef DEBUGGER
@@ -246,6 +270,9 @@ void S9xMainLoop (void)
 				S9xDoHEventProcessing();
 		}
 		else
+	#ifndef DEBUGGER
+	execute:
+	#endif
 		{
 			uint8				Op;
 			struct	SOpcodes	*Opcodes;
@@ -255,14 +282,6 @@ void S9xMainLoop (void)
 				Op = CPU.PCBase[Registers.PCw];
 				CPU.Cycles += CPU.MemSpeed;
 				Opcodes = ICPU.S9xOpcodes;
-
-				if (CPU.Cycles > 1000000)
-				{
-					Settings.StopEmulation = true;
-					CPU.Flags |= HALTED_FLAG;
-					S9xMessage(S9X_FATAL_ERROR, 0, "CPU is deadlocked");
-					return;
-				}
 			}
 			else
 			{
@@ -271,7 +290,10 @@ void S9xMainLoop (void)
 				Opcodes = S9xOpcodesSlow;
 			}
 
-			if ((Registers.PCw & MEMMAP_MASK) + ICPU.S9xOpLengths[Op] >= MEMMAP_BLOCK_SIZE)
+			// Instructions have at most 4 bytes, so look up the length only for
+			// the last 4 of a block.
+			if (!S9X_LIKELY((Registers.PCw & MEMMAP_MASK) < MEMMAP_BLOCK_SIZE - 4) &&
+				(Registers.PCw & MEMMAP_MASK) + ICPU.S9xOpLengths[Op] >= MEMMAP_BLOCK_SIZE)
 			{
 				uint8	*oldPCBase = CPU.PCBase;
 
@@ -284,9 +306,23 @@ void S9xMainLoop (void)
 			(*Opcodes[Op].S9xOpcode)();
 		}
 
-		if (Settings.SA1 && CPU.V_Counter < Timings.V_Max)
+		if (SA1Active && CPU.V_Counter < Timings.V_Max)
 			S9xSA1MainLoop();
 	}
+}
+
+void S9xMainLoop (void)
+{
+	if (CPU.Flags & SCAN_KEYS_FLAG)
+	{
+		CPU.Flags &= ~SCAN_KEYS_FLAG;
+		S9xMovieUpdate();
+	}
+
+	if (Settings.SA1)
+		MainLoop<true>();
+	else
+		MainLoop<false>();
 
 	S9xPackStatus();
 }

@@ -1562,6 +1562,7 @@ void S9xSetCPU (uint8 Byte, uint16 Address)
 				if ((Byte & 1) != (Memory.FillRAM[0x420d] & 1))
 				{
 					Memory.FillRAM[0x420d] = Byte;
+					S9xUpdateROMSpeed();
 					S9xSetPCBase(Registers.PBPC);
 				}
 

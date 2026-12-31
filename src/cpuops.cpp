@@ -19,7 +19,7 @@
 #ifdef SA1_OPCODES
 #define AddCycles(n)	{ SA1.Cycles += (n); }
 #else
-#define AddCycles(n)	{ CPU.Cycles += (n); while (CPU.Cycles >= CPU.NextEvent) S9xDoHEventProcessing(); }
+#define AddCycles(n)	{ CPU.Cycles += (n); if (CPU.Cycles >= CPU.NextEvent) S9xCatchUpEvents(0); }
 #endif
 
 #include "cpuaddr.h"
@@ -3330,6 +3330,9 @@ static void OpDB (void)
 {
 	Registers.PCw--;
 	CPU.Flags |= DEBUG_MODE_FLAG | HALTED_FLAG;
+#ifndef SA1_OPCODES
+	S9xCheckDeadlock();
+#endif
 }
 
 /* WDM (Reserved S9xOpcode) ************************************************ */

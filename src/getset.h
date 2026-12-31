@@ -19,20 +19,33 @@
 
 void S9xDoHEventProcessing (void);
 
+#if defined(__GNUC__)
+#define S9X_LIKELY(x)	__builtin_expect(!!(x), 1)
+#define S9X_NOINLINE		__attribute__((noinline))
+#else
+#define S9X_LIKELY(x)	(x)
+#define S9X_NOINLINE
+#endif
+
+// Processes H-events until the CPU clock is behind the next one again. Returns
+// its argument, so that a memory read can end in a tail call and needs no
+// stack frame on its usual path.
+uint32 S9xCatchUpEvents (uint32 value);
+
 #define addCyclesInMemoryAccess \
 	if (!CPU.InDMAorHDMA) \
 	{ \
 		CPU.Cycles += speed; \
-		while (CPU.Cycles >= CPU.NextEvent) \
-			S9xDoHEventProcessing(); \
+		if (CPU.Cycles >= CPU.NextEvent) \
+			S9xCatchUpEvents(0); \
 	}
 
 #define addCyclesInMemoryAccess_x2 \
 	if (!CPU.InDMAorHDMA) \
 	{ \
 		CPU.Cycles += speed << 1; \
-		while (CPU.Cycles >= CPU.NextEvent) \
-			S9xDoHEventProcessing(); \
+		if (CPU.Cycles >= CPU.NextEvent) \
+			S9xCatchUpEvents(0); \
 	}
 
 extern uint8	OpenBus;
@@ -42,7 +55,7 @@ static inline int32 memory_speed (uint32 address)
 	if (address & 0x408000)
 	{
 		if (address & 0x800000)
-			return (Memory.FillRAM[0x420d] & 1) ? ONE_CYCLE : SLOW_ONE_CYCLE;
+			return (CPU.FastROMSpeed);
 		return (SLOW_ONE_CYCLE);
 	}
 
@@ -55,19 +68,17 @@ static inline int32 memory_speed (uint32 address)
 	return (TWO_CYCLES);
 }
 
-inline uint8 S9xGetByte (uint32 Address)
+static inline void S9xUpdateROMSpeed (void)
+{
+	CPU.FastROMSpeed = (Memory.FillRAM[0x420d] & 1) ? ONE_CYCLE : SLOW_ONE_CYCLE;
+}
+
+S9X_NOINLINE inline uint8 S9xGetByteSpecial (uint32 Address)
 {
 	int		block = (Address & 0xffffff) >> MEMMAP_SHIFT;
 	uint8	*GetAddress = Memory.Map[block];
 	int32	speed = memory_speed(Address);
 	uint8	byte;
-
-	if (GetAddress >= (uint8 *) CMemory::MAP_LAST)
-	{
-		byte = *(GetAddress + (Address & 0xffff));
-		addCyclesInMemoryAccess;
-		return (byte);
-	}
 
 	switch ((pint) GetAddress)
 	{
@@ -158,7 +169,29 @@ inline uint8 S9xGetByte (uint32 Address)
 	}
 }
 
-inline uint16 S9xGetWord (uint32 Address, enum s9xwrap_t w = WRAP_NONE)
+inline uint8 S9xGetByte (uint32 Address)
+{
+	uint8	*GetAddress = Memory.Map[(Address & 0xffffff) >> MEMMAP_SHIFT];
+
+	if (S9X_LIKELY(GetAddress >= (uint8 *) CMemory::MAP_LAST))
+	{
+		uint8	byte = *(GetAddress + (Address & 0xffff));
+
+		if (S9X_LIKELY(!CPU.InDMAorHDMA))
+		{
+			int32	cycles = CPU.Cycles + memory_speed(Address);
+			CPU.Cycles = cycles;
+			if (!S9X_LIKELY(cycles < CPU.NextEvent))
+				return (S9xCatchUpEvents(byte));
+		}
+
+		return (byte);
+	}
+
+	return (S9xGetByteSpecial(Address));
+}
+
+S9X_NOINLINE inline uint16 S9xGetWordSpecial (uint32 Address, enum s9xwrap_t w)
 {
 	uint16	word;
 
@@ -318,18 +351,34 @@ inline uint16 S9xGetWord (uint32 Address, enum s9xwrap_t w = WRAP_NONE)
 	}
 }
 
-inline void S9xSetByte (uint8 Byte, uint32 Address)
+inline uint16 S9xGetWord (uint32 Address, enum s9xwrap_t w = WRAP_NONE)
+{
+	uint8	*GetAddress = Memory.Map[(Address & 0xffffff) >> MEMMAP_SHIFT];
+
+	// Every kind of wrapping, and every block boundary, is at the end of a page.
+	if (S9X_LIKELY(GetAddress >= (uint8 *) CMemory::MAP_LAST && (Address & 0xff) != 0xff))
+	{
+		uint16	word = READ_WORD(GetAddress + (Address & 0xffff));
+
+		if (S9X_LIKELY(!CPU.InDMAorHDMA))
+		{
+			int32	cycles = CPU.Cycles + (memory_speed(Address) << 1);
+			CPU.Cycles = cycles;
+			if (!S9X_LIKELY(cycles < CPU.NextEvent))
+				return (S9xCatchUpEvents(word));
+		}
+
+		return (word);
+	}
+
+	return (S9xGetWordSpecial(Address, w));
+}
+
+S9X_NOINLINE inline void S9xSetByteSpecial (uint8 Byte, uint32 Address)
 {
 	int		block = (Address & 0xffffff) >> MEMMAP_SHIFT;
 	uint8	*SetAddress = Memory.WriteMap[block];
 	int32	speed = memory_speed(Address);
-
-	if (SetAddress >= (uint8 *) CMemory::MAP_LAST)
-	{
-		*(SetAddress + (Address & 0xffff)) = Byte;
-		addCyclesInMemoryAccess;
-		return;
-	}
 
 	switch ((pint) SetAddress)
 	{
@@ -424,7 +473,29 @@ inline void S9xSetByte (uint8 Byte, uint32 Address)
 	}
 }
 
-inline void S9xSetWord (uint16 Word, uint32 Address, enum s9xwrap_t w = WRAP_NONE, enum s9xwriteorder_t o = WRITE_01)
+inline void S9xSetByte (uint8 Byte, uint32 Address)
+{
+	uint8	*SetAddress = Memory.WriteMap[(Address & 0xffffff) >> MEMMAP_SHIFT];
+
+	if (S9X_LIKELY(SetAddress >= (uint8 *) CMemory::MAP_LAST))
+	{
+		*(SetAddress + (Address & 0xffff)) = Byte;
+
+		if (S9X_LIKELY(!CPU.InDMAorHDMA))
+		{
+			int32	cycles = CPU.Cycles + memory_speed(Address);
+			CPU.Cycles = cycles;
+			if (!S9X_LIKELY(cycles < CPU.NextEvent))
+				S9xCatchUpEvents(0);
+		}
+
+		return;
+	}
+
+	S9xSetByteSpecial(Byte, Address);
+}
+
+S9X_NOINLINE inline void S9xSetWordSpecial (uint16 Word, uint32 Address, enum s9xwrap_t w, enum s9xwriteorder_t o)
 {
 	uint32	mask = MEMMAP_MASK & (w == WRAP_PAGE ? 0xff : (w == WRAP_BANK ? 0xffff : 0xffffff));
 	if ((Address & mask) == mask)
@@ -463,6 +534,13 @@ inline void S9xSetWord (uint16 Word, uint32 Address, enum s9xwrap_t w = WRAP_NON
 	int		block = (Address & 0xffffff) >> MEMMAP_SHIFT;
 	uint8	*SetAddress = Memory.WriteMap[block];
 	int32	speed = memory_speed(Address);
+
+	if (SetAddress >= (uint8 *) CMemory::MAP_LAST)
+	{
+		WRITE_WORD(SetAddress + (Address & 0xffff), Word);
+		addCyclesInMemoryAccess_x2;
+		return;
+	}
 
 	if (SetAddress >= (uint8 *) CMemory::MAP_LAST)
 	{
@@ -693,6 +771,28 @@ inline void S9xSetWord (uint16 Word, uint32 Address, enum s9xwrap_t w = WRAP_NON
 			addCyclesInMemoryAccess_x2;
 			return;
 	}
+}
+
+inline void S9xSetWord (uint16 Word, uint32 Address, enum s9xwrap_t w = WRAP_NONE, enum s9xwriteorder_t o = WRITE_01)
+{
+	uint8	*SetAddress = Memory.WriteMap[(Address & 0xffffff) >> MEMMAP_SHIFT];
+
+	if (S9X_LIKELY(SetAddress >= (uint8 *) CMemory::MAP_LAST && (Address & 0xff) != 0xff))
+	{
+		WRITE_WORD(SetAddress + (Address & 0xffff), Word);
+
+		if (S9X_LIKELY(!CPU.InDMAorHDMA))
+		{
+			int32	cycles = CPU.Cycles + (memory_speed(Address) << 1);
+			CPU.Cycles = cycles;
+			if (!S9X_LIKELY(cycles < CPU.NextEvent))
+				S9xCatchUpEvents(0);
+		}
+
+		return;
+	}
+
+	S9xSetWordSpecial(Word, Address, w, o);
 }
 
 inline void S9xSetPCBase (uint32 Address)
