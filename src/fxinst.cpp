@@ -122,11 +122,173 @@ struct FxRegs_s	GSU;
 #define FX_TABLE	const void * const
 #endif
 
+// The loops that Yoshi's Island draws rotated and scaled pictures with, from the
+// instruction after merge to the delay slot of the branch back to merge. R7 and
+// R8 are the coordinates in the texture, R4 its address, R5 the step.
+#define TEXTURE_LOOP_MAX	10
+
+static const uint8	textureLoops[2][TEXTURE_LOOP_MAX] =
+{
+	// to r14, add r4, with r8, sub r5, getc, bpl merge, plot
+	{ 0x1e, 0x54, 0x28, 0x65, 0xdf, 0x0a, 0xf8, 0x4c },
+	// to r14, add r4, with r8, add r5, from r3, sub r8, getc, bpl merge, plot
+	{ 0x1e, 0x54, 0x28, 0x55, 0xb3, 0x68, 0xdf, 0x0a, 0xf6, 0x4c }
+};
+
+static const uint32	textureLoopSize[2] = { 8, 10 };
+
+// Bits 0-3 of a color in the top bit of 4 bytes
+static const uint32	colorPlanes[16] =
+{
+	0x00000000, 0x00000001, 0x00000100, 0x00000101, 0x00010000, 0x00010001, 0x00010100, 0x00010101,
+	0x01000000, 0x01000001, 0x01000100, 0x01000101, 0x01010000, 0x01010001, 0x01010100, 0x01010101
+};
+
+// Returns the number of the loop that follows a merge instruction before pc, or
+// -1. All of it has to be in the GSU cache, so that every byte costs the same,
+// and in ROM, so that it does not change.
+static int fx_findTextureLoop (const struct FxRegs_s *G)
+{
+	const uint32	pc = USEX16(G->avReg[15]);
+	const uint32	offset = USEX16(pc - 1 - G->vCacheBaseReg);
+
+	if (!G->bCacheActive || offset + TEXTURE_LOOP_MAX >= 512 || pc + TEXTURE_LOOP_MAX > 0xffff)
+		return (-1);
+
+	if ((G->vPrgBankReg & 0x7c) == 0x70 || (G->vRomBankReg & 0x7c) == 0x70)
+		return (-1);
+
+	for (int n = 0; n < 2; n++)
+	{
+		const uint32	lines = (1U << (offset >> 4)) | (1U << ((offset + textureLoopSize[n]) >> 4));
+
+		if ((G->vCacheMask & lines) == lines && !memcmp(G->pvPrgBank + pc, textureLoops[n], textureLoopSize[n]))
+			return (n);
+	}
+
+	return (-1);
+}
+
+// Writes the last pixels of a tile row. The most recent one, at column x, is in
+// bit 0 of each byte.
+static inline void fx_flushPixels (uint8 *row, uint32 x, uint32 low, uint32 high, uint32 mask, uint32 mode)
+{
+	const uint32	shift = 7 - (x & 7);
+	planes_t		*p = (planes_t *) row;
+
+	mask = (mask << shift) * 0x0101;
+	low <<= shift;
+	high <<= shift;
+
+	p[0] ^= (p[0] ^ low) & mask;
+	if (mode)
+	{
+		p[8] ^= (p[8] ^ (low >> 16)) & mask;
+		if (mode == 3)
+		{
+			p[16] ^= (p[16] ^ high) & mask;
+			p[24] ^= (p[24] ^ (high >> 16)) & mask;
+		}
+	}
+}
+
+// Called by the interpreter's caller instead of a merge instruction whose byte
+// has already been replaced in the pipe. Runs whole rounds of a texture loop as
+// long as the interpreter would neither leave nor end the loop in them, then the
+// merge. That sets all flags, so the ones within the rounds don't matter.
+static void __attribute__((noinline)) fx_textureLoop (struct FxRegs_s *G, uint32 limit)
+{
+	const int		loop = fx_findTextureLoop(G);
+	const uint32	options = G->vPlotOptionReg;
+	const uint32	mode = G->vMode;
+
+	if (loop >= 0 && !((options & PLOT_DITHER) && mode != 3))
+	{
+		// Every byte is fetched once, including the operand of the branch
+		const uint32	cost = (textureLoopSize[loop] + 1) * G->vCostCache + ((G->vCostMem << ((mode + 3) >> 1)) >> 3) + 1;
+		const uint32	r3 = USEX16(G->avReg[3]), r4 = G->avReg[4], r5 = USEX16(G->avReg[5]);
+		const uint32	r7 = G->avReg[7] & 0xff00;
+		const uint8		*texture = G->pvRomBank;
+		const uint32	y = USEX8(G->avReg[2]);
+		const bool		visible = y < G->vScreenHeight;
+		const uint32	solid = (options & PLOT_TRANSPARENT) ? 1 : 0;
+		const uint32	colorMask = (mode == 3 && !(options & PLOT_FREEZEHIGH)) ? 0xff : 0x0f;
+		const uint32	kept = (options & PLOT_FREEZEHIGH) ? G->vColorReg & 0xf0 : 0;
+		const uint32	keptMask = (options & PLOT_FREEZEHIGH) ? 0x0f : 0xff;
+		uint8 *const	line = visible ? G->apvScreen[y >> 3] + ((y & 7) << 1) : NULL;
+		uint32			r1 = G->avReg[1], r8 = G->avReg[8], cycles = G->vCycles;
+		uint32			adr = 0, texel = 0, color = 0;
+		uint32			low = 0, high = 0, mask = 0;
+		bool			any = false;
+
+		while (cycles + cost < limit)
+		{
+			uint32	step = loop ? USEX16(r8) + r5 : USEX16(r8) - r5;
+
+			// The last round is left to the interpreter
+			if ((loop ? r3 - USEX16(step) : step) & 0x8000)
+				break;
+
+			adr = USEX16(r7 | (USEX16(r8) >> 8)) + USEX16(r4);
+			texel = texture[USEX16(adr)];
+			r8 = step;
+			cycles += cost;
+			any = true;
+
+			color = texel;
+			if (options & PLOT_HIGHNIBBLE)
+				color = (color & 0xf0) | (color >> 4);
+			color = kept | (color & keptMask);
+
+			low = (low << 1) | colorPlanes[color & 15];
+			if (mode == 3)
+				high = (high << 1) | colorPlanes[color >> 4];
+			mask = (mask << 1) | (solid | ((color & colorMask) != 0));
+
+			if ((r1 & 7) == 7)
+			{
+				if (visible)
+					fx_flushPixels(line + G->x[USEX8(r1) >> 3], r1, low, high, mask, mode);
+				low = high = mask = 0;
+			}
+			r1++;
+		}
+
+		if (any)
+		{
+			if (visible && mask)
+				fx_flushPixels(line + G->x[USEX8(r1 - 1) >> 3], r1 - 1, low, high, mask, mode);
+
+			G->avReg[1] = r1;
+			G->avReg[8] = r8;
+			G->avReg[14] = adr;
+			G->vRomBuffer = texel;
+			G->vColorReg = color;
+			G->vCycles = cycles;
+		}
+	}
+
+	const uint32	v = (G->avReg[7] & 0xff00) | ((G->avReg[8] & 0xff00) >> 8);
+	G->vOverflow = (v & 0xc0c0) ? 0x8000 : 0;
+	G->vZero = !(v & 0xf0f0);
+	G->vSign = v | (v << 8);
+	G->vCarry = (v & 0xe0e0) != 0;
+	G->avReg[0] = v;
+	G->avReg[15]++;
+}
+
+// Why the interpreter returned
+enum
+{
+	FX_DONE,			// no cycles left, or the GSU stopped
+	FX_NEW_SCREEN,		// the screen layout changed
+	FX_TEXTURE_LOOP		// fx_textureLoop has to run the current merge instruction
+};
+
 // Runs at least one instruction, then goes on until the cycle count reaches
-// the limit or the GSU stops. Returns true if it left early because the screen
-// layout changed: that is rare, and without a function call in here, all
-// registers are available.
-static bool __attribute__((noinline, noclone)) fx_interpret (struct FxRegs_s *G, uint32 limit)
+// the limit or the GSU stops. Without a function call in here, all registers are
+// available, so it returns for the rare things that need one.
+static int __attribute__((noinline, noclone)) fx_interpret (struct FxRegs_s *G, uint32 limit)
 {
 #define X2(l)			&&l, &&l
 #define X4(l)			X2(l), X2(l)
@@ -188,7 +350,7 @@ static bool __attribute__((noinline, noclone)) fx_interpret (struct FxRegs_s *G,
 	uint32			cacheBase = G->vCacheBaseReg;
 	uint32			cacheSize = G->bCacheActive ? 512 : 0;
 	uint32			cacheMask = G->vCacheMask;
-	bool			newScreen = false;
+	int				reason = FX_DONE;
 	uint32			op, taken;
 
 	goto step;
@@ -482,7 +644,7 @@ op_cmode:
 	G->vScreenHeight = (G->vPlotOptionReg & PLOT_OBJECT) ? 256 : G->vScreenRealHeight;
 	CLEAR_PREFIXES;
 	pc++;
-	newScreen = true;
+	reason = FX_NEW_SCREEN;
 	goto leave;
 
 // 4f - not - perform exclusive exor with 1 on all bits
@@ -518,6 +680,12 @@ op_cmp:		{ SUBTRACT(RN, 0); sign = zero = s; DONE; }
 
 // 70 - merge - R7 as upper byte, R8 as lower byte (used for texture-mapping)
 op_merge:
+	if (pipe == textureLoops[0][0] && !prefix && dreg == &G->avReg[0])
+	{
+		sreg = dreg;
+		reason = FX_TEXTURE_LOOP;
+		goto leave;
+	}
 {
 	uint32	v = (G->avReg[7] & 0xff00) | ((G->avReg[8] & 0xff00) >> 8);
 	overflow = v & 0xc0c0;
@@ -772,10 +940,21 @@ leave:
 	G->bCacheActive  = cacheSize != 0;
 	G->vCacheMask    = cacheMask;
 
-	return (newScreen);
+	return (reason);
 }
 
 // GSU executions functions
+
+static inline void fx_interpretMore (uint32 limit)
+{
+	int	reason = fx_interpret(&GSU, limit);
+
+	if (reason == FX_NEW_SCREEN)
+		fx_computeScreenPointers();
+	else
+	if (reason == FX_TEXTURE_LOOP)
+		fx_textureLoop(&GSU, limit);
+}
 
 uint32 fx_run (uint32 nInstructions)
 {
@@ -785,10 +964,7 @@ uint32 fx_run (uint32 nInstructions)
 		// accrues its real cost into GSU.vCycles (fetch source, memory ops).
 		GSU.vCycles = 0;
 		while (TF(G) && GSU.vCycles < nInstructions)
-		{
-			if (fx_interpret(&GSU, nInstructions))
-				fx_computeScreenPointers();
-		}
+			fx_interpretMore(nInstructions);
 
 		return (0);
 	}
@@ -796,10 +972,7 @@ uint32 fx_run (uint32 nInstructions)
 	// With no cycles to spend, the interpreter runs a single instruction
 	GSU.vCounter = nInstructions;
 	while (TF(G) && (GSU.vCounter-- > 0))
-	{
-		if (fx_interpret(&GSU, 0))
-			fx_computeScreenPointers();
-	}
+		fx_interpretMore(0);
 
 	return (nInstructions - GSU.vInstCount);
 }
