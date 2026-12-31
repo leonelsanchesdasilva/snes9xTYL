@@ -3,7 +3,9 @@
 The PSP has a 16 KB instruction cache, much less than the emulator needs for a
 frame. Which functions evict each other depends on where the linker puts them.
 `src/psp/function_order.txt` lists the most used functions in an order that causes
-few cache misses, and `makefile_multi` makes the linker follow it.
+few cache misses, and `makefile_multi` makes the linker follow it. The SA-1 core has
+functions with the same names as the main CPU core, so they are listed as
+`sa1cpu:name`.
 
 The order fits the sizes the functions had when it was made. After larger changes
 to the CPU, PPU, SuperFX or drawing code it still works, but gains less: a stale
@@ -15,17 +17,17 @@ In Linux or WSL, with the PSP toolchain in `PATH` or `PSPDEV` set, and `g++`:
 
     tools/function_order/tune.sh game.smc [game.smc ...]
 
-It takes a few minutes and prints the simulated time per frame before and after. If
+It takes 5 to 15 minutes and prints the simulated time per frame before and after. If
 the new order is faster, it goes into `src/psp/function_order.txt`: build the
 emulator again then. Differences below 1% are noise.
 
 **Give all games that matter in one run.** Functions that none of them use are
 left out, and the previous games are not remembered. The current order was made
-with Super Mario World and Yoshi's Island.
+with Super Mario World, Yoshi's Island, Kirby Super Star and Super Mario RPG.
 
 | Option | |
 |---|---|
-| `-s seconds` | time for the search, 60 by default |
+| `-s seconds` | time for the search, 60 by default. With four games, use 240 or more: more games make every step slower |
 | `-n` | don't change `function_order.txt` |
 
 | Variable | |

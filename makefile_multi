@@ -126,14 +126,15 @@ include $(PSPSDK)/lib/build.mak
 
 # The most used functions come first, in an order that keeps those that run
 # together from evicting each other from the instruction cache. The SA-1 core has
-# functions with the same names as the main CPU core.
+# functions with the same names as the main CPU core: they are listed as sa1cpu:name.
 # To update the order after larger changes, see tools/function_order/README.md.
 FUNCTION_ORDER = $(SRC_DIR)/psp/function_order.txt
 LINKFILE = $(OUT_DIR)/linkfile.prx
 LDFLAGS := $(subst -T$(PSPSDK)/lib/linkfile.prx,-T$(LINKFILE),$(LDFLAGS))
 
 $(LINKFILE): $(FUNCTION_ORDER) makefile_multi
-	awk 'NR==FNR { sub(/\r$$/,""); if ($$1!="") order=order "    *(EXCLUDE_FILE(*sa1cpu.o) .text." $$1 ")\n"; next } \
+	awk 'NR==FNR { sub(/\r$$/,""); if (sub(/^sa1cpu:/,"")) order=order "    *sa1cpu.o(.text." $$1 ")\n"; \
+		else if ($$1!="") order=order "    *(EXCLUDE_FILE(*sa1cpu.o) .text." $$1 ")\n"; next } \
 		/^ *\*\(\.text \.stub/ { printf "    . = ALIGN(64);\n%s", order } { print }' \
 		$(FUNCTION_ORDER) $(PSPSDK)/lib/linkfile.prx > $@
 

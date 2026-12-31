@@ -83,7 +83,8 @@ link()
 			print "    . = ALIGN(64);"
 			while ((getline name < order) > 0) {
 				sub(/\r$/, "", name)
-				if (name != "") print "    *(EXCLUDE_FILE(*sa1cpu.o) .text." name ")"
+				if (sub(/^sa1cpu:/, "", name)) print "    *sa1cpu.o(.text." name ")"
+				else if (name != "") print "    *(EXCLUDE_FILE(*sa1cpu.o) .text." name ")"
 			}
 		}
 		{ print }' > "$script"
@@ -124,8 +125,11 @@ link "$order" "$B/before.elf"
 simulate before 1
 
 echo "== Searching for $seconds seconds"
-psp-objdump -h $objects | awk '$2 ~ /^\.text\./ { print substr($2, 7) }' | sort -u > "$B/movable.txt"
-psp-nm -nS "$B/me/snes9xTYL.elf" | awk 'NF == 4 && $3 ~ /[tTwW]/ { print $1, $2, $4 }' > "$B/sizes.txt"
+psp-objdump -h $objects | awk '/file format/ { prefix = /sa1cpu\.o:/ ? "sa1cpu:" : "" }
+	$2 ~ /^\.text\./ { print prefix substr($2, 7) }' | sort -u > "$B/movable.txt"
+psp-readelf -sW "$B/me/snes9xTYL.elf" | awk '
+	$4 == "FILE" { prefix = $8 == "sa1cpu.cpp" ? "sa1cpu:" : "" }
+	$4 == "FUNC" && $3 > 0 { printf "%s %x %s\n", $2, $3, ($5 == "LOCAL" ? prefix : "") $8 }' | sort > "$B/sizes.txt"
 "$B/order" "$seconds" "$jobs" "$B/movable.txt" "$B/sizes.txt" "$order" "$B"/runs/*.trace > "$B/function_order.txt"
 
 echo "== Simulating the new order"

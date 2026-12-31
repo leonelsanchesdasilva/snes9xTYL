@@ -324,12 +324,20 @@ static u32 loadElf (const char *path)
 		{
 			const Elf32_Sym	*symbols = (const Elf32_Sym *) (base + section.sh_offset);
 			const char		*names = (const char *) base + sections[section.sh_link].sh_offset;
+			bool			sa1 = false;
 			for (u32 k = 0; k < section.sh_size / sizeof(*symbols); k++)
-				if (ELF32_ST_TYPE(symbols[k].st_info) == STT_FUNC && symbols[k].st_size)
+			{
+				const char	*name = names + symbols[k].st_name;
+
+				// The local symbols of a source file follow its name
+				if (ELF32_ST_TYPE(symbols[k].st_info) == STT_FILE)
+					sa1 = !strcmp(name, "sa1cpu.cpp");
+				else if (ELF32_ST_TYPE(symbols[k].st_info) == STT_FUNC && symbols[k].st_size)
 				{
-					const char	*name = names + symbols[k].st_name;
-					functions.push_back({symbols[k].st_value, symbols[k].st_value + symbols[k].st_size, name, isSkipped(name), 0, 0, 0, 0});
+					std::string	fullName = (sa1 && ELF32_ST_BIND(symbols[k].st_info) == STB_LOCAL ? "sa1cpu:" : "") + std::string(name);
+					functions.push_back({symbols[k].st_value, symbols[k].st_value + symbols[k].st_size, fullName, isSkipped(name), 0, 0, 0, 0});
 				}
+			}
 		}
 	}
 

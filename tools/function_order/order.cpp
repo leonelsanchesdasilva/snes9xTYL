@@ -62,6 +62,13 @@ static std::vector<std::string> readNames (const char *path)
 	return names;
 }
 
+// The SA-1 core has functions with the same names as the main CPU core, so its
+// functions are called sa1cpu:name. The symbols only tell that for local ones.
+static std::string fullName (const std::string &name, const std::set<std::string> &movable)
+{
+	return !movable.count(name) && movable.count("sa1cpu:" + name) ? "sa1cpu:" + name : name;
+}
+
 static void readTrace (const char *path, const std::set<std::string> &movable)
 {
 	FILE	*file = openFile(path, "rb");
@@ -72,11 +79,12 @@ static void readTrace (const char *path, const std::set<std::string> &movable)
 	std::vector<int>		number(count);
 	for (u32 i = 0; i < count; i++)
 	{
-		char	name[121] = "";
-		readExactly(name, 120, file, path);
+		char	text[121] = "";
+		readExactly(text, 120, file, path);
+		std::string	name = fullName(text, movable);
 		readExactly(&local[i].address, 4, file, path);
 		readExactly(&local[i].size, 4, file, path);
-		auto	entry = numbers.insert(std::make_pair(std::string(name), (int) functions.size()));
+		auto	entry = numbers.insert(std::make_pair(name, (int) functions.size()));
 		if (entry.second)
 			functions.push_back({name, local[i].address, local[i].size, 0, movable.count(name) > 0});
 		number[i] = entry.first->second;
@@ -102,15 +110,16 @@ static void readTrace (const char *path, const std::set<std::string> &movable)
 
 // Takes the addresses and sizes of the real build: lines of "address size name",
 // sorted by address
-static void readSizes (const char *path)
+static void readSizes (const char *path, const std::set<std::string> &movable)
 {
 	std::set<std::string>	seen;
-	char					name[1000];
+	char					text[1000];
 	u32						address, size;
 	u64						total = 0, different = 0;
 	FILE					*file = openFile(path, "r");
-	while (fscanf(file, "%x %x %999s", &address, &size, name) == 3)
+	while (fscanf(file, "%x %x %999s", &address, &size, text) == 3)
 	{
+		std::string	name = fullName(text, movable);
 		auto	entry = numbers.find(name);
 		if (entry == numbers.end() || !seen.insert(name).second)
 			continue;
@@ -206,7 +215,7 @@ int main (int argc, char **argv)
 		readTrace(argv[i], movable);
 	if (events.empty())
 		fail("the traces are empty");
-	readSizes(argv[4]);
+	readSizes(argv[4], movable);
 
 	// Start with the current order, then add functions that are new in the traces
 	std::vector<int>	best;
