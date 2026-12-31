@@ -1761,8 +1761,7 @@ void pspS9xUpdateScreen (){
 	GPUPack.GFX.StartY=band_starty;
 	GPUPack.GFX.EndY=band_endy;
 
-	if (tile_cache_reset) tile_reset_cache();
-	else tile_resetask=0;
+	tile_update_cache();
 
 	if (GPUPack.GFX.Pseudo)	{
 		GPUPack.GFX.r2131 = 0x5f;

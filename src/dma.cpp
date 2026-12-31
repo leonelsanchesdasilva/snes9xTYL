@@ -52,6 +52,79 @@ static inline bool8 addCyclesInDMA (uint8 dma_channel)
 	return (TRUE);
 }
 
+// Transfers words to $2118/$2119 for as long as no H-event is due, which is the
+// only thing that could change the outcome of a byte by byte transfer. Returns
+// the number of bytes transferred, which is even.
+static int32 DMAWordsToVRAM (const uint8 *src, int32 count)
+{
+	int32	room = (CPU.NextEvent - CPU.Cycles - 1) / SLOW_ONE_CYCLE;
+
+	if (CPU.HDMARanInDMA || !PPU.VMA.High)
+		return (0);
+
+	if (count > room)
+		count = room;
+	if (count < 2)
+		return (0);
+	count &= ~1;
+
+	OpenBus = src[count - 1];
+	ADD_CYCLES(count * SLOW_ONE_CYCLE);
+
+	int32	words = count >> 1;
+	uint32	step = PPU.VMA.Increment;
+	uint32	address = PPU.VMA.Address;
+
+	PPU.VMA.Address += words * step;
+
+	// Same condition as CHECK_INBLANK
+	if (Settings.BlockInvalidVRAMAccess && !PPU.ForcedBlanking && CPU.V_Counter < PPU.ScreenHeight + FIRST_VISIBLE_LINE)
+		return (count);
+
+	typedef uint32 __attribute__((may_alias))	uint32_a;
+
+	while (words > 0)
+	{
+		uint32	a = (address << 1) & 0xffff;
+		uint8	*dst = &Memory.VRAM[a];
+
+		if (step == 1 && words >= 8 && !((a & 15) | ((pint) src & 3)))
+		{
+			const uint32_a	*s = (const uint32_a *) src;
+			uint32_a		*d = (uint32_a *) dst;
+			uint32			s0 = s[0], s1 = s[1], s2 = s[2], s3 = s[3];
+
+			if ((s0 ^ d[0]) | (s1 ^ d[1]) | (s2 ^ d[2]) | (s3 ^ d[3]))
+			{
+				d[0] = s0;
+				d[1] = s1;
+				d[2] = s2;
+				d[3] = s3;
+				S9xMarkVRAM(a);
+			}
+
+			src += 16;
+			address += 8;
+			words -= 8;
+		}
+		else
+		{
+			if (dst[0] != src[0] || dst[1] != src[1])
+			{
+				dst[0] = src[0];
+				dst[1] = src[1];
+				S9xMarkVRAM(a);
+			}
+
+			src += 2;
+			address += step;
+			words--;
+		}
+	}
+
+	return (count);
+}
+
 bool8 S9xDoDMA (uint8 Channel)
 {
 #ifdef __PSP__
@@ -673,6 +746,18 @@ bool8 S9xDoDMA (uint8 Channel)
 								default:
 								while (count > 1)
 								{
+									if (inc == 1)
+									{
+										int32	done = DMAWordsToVRAM(base + p, count);
+
+										d->TransferBytes -= done;
+										d->AAddress += done;
+										p += done;
+										count -= done;
+										if (count <= 1)
+											break;
+									}
+
 									Work = *(base + p);
 									REGISTER_2118_linear(Work);
 									UPDATE_COUNTERS;

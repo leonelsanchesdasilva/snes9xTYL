@@ -1918,7 +1918,7 @@ static void after_pause(){
 	if (IPPU.TileCached[TILE_2BIT]) ZeroMemory(IPPU.TileCached[TILE_2BIT], MAX_2BIT_TILES);
 	if (IPPU.TileCached[TILE_4BIT]) ZeroMemory(IPPU.TileCached[TILE_4BIT], MAX_4BIT_TILES);
 	if (IPPU.TileCached[TILE_8BIT]) ZeroMemory(IPPU.TileCached[TILE_8BIT], MAX_8BIT_TILES);
-	tile_askforreset(-1);
+	tile_askforreset();
 	if (os9x_getnewfile) return;
   //
 	resync_var();
@@ -2377,7 +2377,7 @@ void S9xProcessEvents( bool8 block ) {
 		ZeroMemory (IPPU.TileCached [TILE_2BIT], MAX_2BIT_TILES<<1);
   		ZeroMemory (IPPU.TileCached [TILE_4BIT], MAX_4BIT_TILES<<1);
   		ZeroMemory (IPPU.TileCached [TILE_8BIT], MAX_8BIT_TILES<<1);
-  		tile_askforreset(-1);
+  		tile_askforreset();
 
 		switch (os9x_softrendering) {
 			case 0:
@@ -3967,7 +3967,7 @@ void me_apu_debug(int flag)
 //		ZeroMemory (IPPU.TileCached [TILE_2BIT], MAX_2BIT_TILES<<1);
 //		ZeroMemory (IPPU.TileCached [TILE_4BIT], MAX_4BIT_TILES<<1);
 //		ZeroMemory (IPPU.TileCached [TILE_8BIT], MAX_8BIT_TILES<<1);
-//		tile_askforreset(-1);
+//		tile_askforreset();
 //		resync_var();
 //		if (os9x_apuenabled==2)	S9xSetSoundMute( false );
 //		else S9xSetSoundMute( true );

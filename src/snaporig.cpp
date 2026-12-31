@@ -417,6 +417,7 @@ static int ReadOrigSnapshot (STREAM snap)
     ICPU.ShiftedPB = Registers.PB << 16;
     ICPU.ShiftedDB = Registers.DB << 16;
     S9xUpdateROMSpeed ();
+    S9xInvalidateVRAM ();
     S9xSetPCBase (ICPU.ShiftedPB + Registers.PC);
     S9xUnpackStatus ();
     S9xFixCycles ();

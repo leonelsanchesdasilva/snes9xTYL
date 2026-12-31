@@ -707,6 +707,8 @@ void S9xUpdateScreen (void)
 		// If force blank, may as well completely skip all this. We only did
 		// the OBJ because (AFAWK) the RTO flags are updated even during force-blank.
 
+		S9xUpdateTileFlags();
+
 		if (PPU.RecomputeClipWindows)
 		{
 			S9xComputeClipWindows();

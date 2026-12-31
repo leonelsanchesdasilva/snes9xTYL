@@ -60,7 +60,7 @@ tile_cache_t tile_cache_data[3][TILE_CACHE_SIZE];
 tile_cache_t *tile_cache_ptr[3][TILE_HASH_SIZE];
 //u32 tile_cached_line[3][TILE_HASH_SIZE];
 tile_cache_t *tile_cache_first_free[3];
-u32 tile_cached[3],tile_resetask;
+u32 tile_cached[3];
 u32 tile_cache_reset;
 u8 *tile_texture[3];  
 //multiple textures, one for each tile colour mode => 2bits/pix, 4bits, 8bits
@@ -77,68 +77,48 @@ extern int current_bitshift;
 
 
 
-// ask for a reset at next rendering pass
+extern bool8 TileFlagsStale;
 
-
-void tile_askforreset(s32 addr){	
-	if (tile_cache_reset) return;
-	if (addr==-1)	{tile_cache_reset=1;	return;}
-	tile_resetask++;
-	if (tile_resetask==TILE_CACHE_RESET_ASK_MAX) {tile_cache_reset=1;	return;}
-	
-	
-	//invalidate entries
-	u32 key=(addr>>4)&TILE_HASH_MASK;
-	tile_cache_t *q,*plast,*p=tile_cache_ptr[TILE_2BIT][key];
-	if (p){
-		
-		//tile_cached[TILE_2BIT]-=tile_cached_line[TILE_2BIT][key];
-		plast=q=p;		
-		while (q) {
-			tile_cached[TILE_2BIT]--;
-			plast=q;
-			q=q->next;
-		}
-		
-		//tile_cached_line[TILE_2BIT][key]=0;
-		plast->next=tile_cache_first_free[TILE_2BIT];		
-		tile_cache_first_free[TILE_2BIT]=p;
-		tile_cache_ptr[TILE_2BIT][key]=NULL;
-	}
-	key=(addr>>5)&TILE_HASH_MASK;
-	p=tile_cache_ptr[TILE_4BIT][key];
-	if (p){
-		
-		//tile_cached[TILE_4BIT]-=tile_cached_line[TILE_4BIT][key];
-		plast=q=p;
-		while (q) {
-			tile_cached[TILE_4BIT]--;
-			plast=q;
-			q=q->next;
-		}
-		
-		//tile_cached_line[TILE_4BIT][key]=0;
-		plast->next=tile_cache_first_free[TILE_4BIT];
-		tile_cache_first_free[TILE_4BIT]=p;
-		tile_cache_ptr[TILE_4BIT][key]=NULL;
-	}
-	key=(addr>>6)&TILE_HASH_MASK;
-	p=tile_cache_ptr[TILE_8BIT][key];
-	if (p){
-		//tile_cached[TILE_8BIT]-=tile_cached_line[TILE_8BIT][key];
-		plast=q=p;
-		while (q) {
-			tile_cached[TILE_8BIT]--;
-			plast=q;
-			q=q->next;
-		}
-		
-		//tile_cached_line[TILE_8BIT][key]=0;
-		plast->next=tile_cache_first_free[TILE_8BIT];
-		tile_cache_first_free[TILE_8BIT]=p;
-		tile_cache_ptr[TILE_8BIT][key]=NULL;
-	}	
+void tile_askforreset() {
+	tile_cache_reset=1;
 }
+
+// free all the tiles of a hash entry
+static inline void tile_free_key(int cache_num,u32 key) {
+	tile_cache_t *first=tile_cache_ptr[cache_num][key];
+	if (!first) return;
+
+	tile_cache_t *last=first;
+	tile_cached[cache_num]--;
+	while (last->next) {
+		last=last->next;
+		tile_cached[cache_num]--;
+	}
+	last->next=tile_cache_first_free[cache_num];
+	tile_cache_first_free[cache_num]=first;
+	tile_cache_ptr[cache_num][key]=NULL;
+}
+
+void tile_update_cache() {
+	if (tile_cache_reset) tile_reset_cache();
+	else
+	for (int w=0;w<VRAM_CHANGED_WORDS;w++) {
+		u32 changed=VRAMChanged[w];
+		if (!changed) continue;
+
+		// one bit for each 16, 32 and 64 bytes
+		u32 changed4=(changed|(changed>>1))&0x55555555;
+		u32 changed8=(changed4|(changed4>>2))&0x11111111;
+		u32 key=w<<5;
+
+		for (;changed;changed&=changed-1) tile_free_key(TILE_2BIT,key+__builtin_ctz(changed));
+		for (;changed4;changed4&=changed4-1) tile_free_key(TILE_4BIT,(key+__builtin_ctz(changed4))>>1);
+		for (;changed8;changed8&=changed8-1) tile_free_key(TILE_8BIT,(key+__builtin_ctz(changed8))>>2);
+	}
+	memset(VRAMChanged,0,sizeof(VRAMChanged));
+	TileFlagsStale=TRUE;
+}
+
 // get tile with hashkey=key
 // return texture index if found, 0 if not
 INLINE tile_cache_t *tile_get_cache(int cache_num,u32 key){
@@ -246,7 +226,6 @@ void tile_reset_cache(){
 	//memset(tile_cache_ptr,0,3*4*TILE_HASH_SIZE);
 	//memset(tile_cached_line,0,3*4*TILE_HASH_SIZE);
 	
-	tile_resetask=0;
 	tile_cache_reset=0;
 	debug_log("resetcache");
 }
@@ -268,776 +247,199 @@ void tile_init_cache(){
 	}
 	//memset(tile_cache_ptr,0,3*4*TILE_HASH_SIZE);
 	//memset(tile_cached_line,0,3*4*TILE_HASH_SIZE);
-	tile_resetask=0;
 	tile_cache_reset=0;
 }
 }
 
 
-uint8 pspConvertTile (uint8 *pCache, uint32 TileAddr,uint32 col)
+// Adds the palette offset to the 4 pixels of p that are not transparent. Pixels
+// are at most 15 and col is a multiple of 4 repeated in all bytes.
+static inline uint32 pspAddPalette (uint32 p, uint32 col)
 {
-    register uint8 *tp = &VRAM[TileAddr];
-    uint32 *p = (uint32 *) pCache;
-    uint32 non_zero = 0;
-    uint8 line;
-    uint32 colTmp;
-    
-    col=(col<<24)|(col<<16)|(col<<8)|col;
-
-    switch (GPUPack.BG.BitShift)
-    {
-    case 8:
-	for (line = 8; line != 0; line--, tp += 2)
-	{
-	    uint32 p1 = 0;
-	    uint32 p2 = 0;
-	    register uint8 pix;
-
-	    if ((pix = *(tp + 0)))
-	    {
-		p1 |= odd_high[0][pix >> 4];
-		p2 |= odd_low[0][pix & 0xf];
-	    }
-	    if ((pix = *(tp + 1)))
-	    {
-		p1 |= even_high[0][pix >> 4];
-		p2 |= even_low[0][pix & 0xf];
-	    }
-	    if ((pix = *(tp + 16)))
-	    {
-		p1 |= odd_high[1][pix >> 4];
-		p2 |= odd_low[1][pix & 0xf];
-	    }
-	    if ((pix = *(tp + 17)))
-	    {
-		p1 |= even_high[1][pix >> 4];
-		p2 |= even_low[1][pix & 0xf];
-	    }
-	    if ((pix = *(tp + 32)))
-	    {
-		p1 |= odd_high[2][pix >> 4];
-		p2 |= odd_low[2][pix & 0xf];
-	    }
-	    if ((pix = *(tp + 33)))
-	    {
-		p1 |= even_high[2][pix >> 4];
-		p2 |= even_low[2][pix & 0xf];
-	    }
-	    if ((pix = *(tp + 48)))
-	    {
-		p1 |= odd_high[3][pix >> 4];
-		p2 |= odd_low[3][pix & 0xf];
-	    }
-	    if ((pix = *(tp + 49)))
-	    {
-		p1 |= even_high[3][pix >> 4];
-		p2 |= even_low[3][pix & 0xf];
-	    }
-	    p[0] = p1;//|col;
-	    p[1] = p2;//|col;
-	    p+=512/4;
-	    non_zero |= p1 | p2;
-	}
-	break;
-
-    case 4:
-	for (line = 8; line != 0; line--, tp += 2)
-	{
-	    uint32 p1 = 0;
-	    uint32 p2 = 0;
-	    register uint8 pix;
-	    if ((pix = *(tp + 0)))
-	    {
-		p1 |= odd_high[0][pix >> 4];
-		p2 |= odd_low[0][pix & 0xf];
-	    }
-	    if ((pix = *(tp + 1)))
-	    {
-		p1 |= even_high[0][pix >> 4];
-		p2 |= even_low[0][pix & 0xf];
-	    }
-	    if ((pix = *(tp + 16)))
-	    {
-		p1 |= odd_high[1][pix >> 4];
-		p2 |= odd_low[1][pix & 0xf];
-	    }
-	    if ((pix = *(tp + 17)))
-	    {
-		p1 |= even_high[1][pix >> 4];
-		p2 |= even_low[1][pix & 0xf];
-	    }
-	    non_zero |= p1 | p2;
-	    if (non_zero) {
-	    	colTmp=col;
-	    	if (!(p1&0x000000FF)) colTmp&=~0x000000FF;
-	    	if (!(p1&0x0000FF00)) colTmp&=~0x0000FF00;
-	    	if (!(p1&0x00FF0000)) colTmp&=~0x00FF0000;
-	    	if (!(p1&0xFF000000)) colTmp&=~0xFF000000;	    	
-	    	p[0] = p1|colTmp;
-	    	colTmp=col;
-	    	if (!(p2&0x000000FF)) colTmp&=~0x000000FF;
-	    	if (!(p2&0x0000FF00)) colTmp&=~0x0000FF00;
-	    	if (!(p2&0x00FF0000)) colTmp&=~0x00FF0000;
-	    	if (!(p2&0xFF000000)) colTmp&=~0xFF000000;	    	
-	    	p[1] = p2|colTmp;
-	    } else {
-	    	p[0] = p[1] = 0;
-	    }
-	    p+=512/4;
-	    
-	}
-	break;
-
-    case 2:
-	for (line = 8; line != 0; line--, tp += 2)
-	{
-	    uint32 p1 = 0;
-	    uint32 p2 = 0;
-	    register uint8 pix;
-	    if ((pix = *(tp + 0)))
-	    {
-		p1 |= odd_high[0][pix >> 4];
-		p2 |= odd_low[0][pix & 0xf];
-	    }
-	    if ((pix = *(tp + 1)))
-	    {
-		p1 |= even_high[0][pix >> 4];
-		p2 |= even_low[0][pix & 0xf];
-	    }
-	    non_zero |= p1 | p2;
-	    if (non_zero) {
-	    	colTmp=col;
-	    	if (!(p1&0x000000FF)) colTmp&=~0x000000FF;
-	    	if (!(p1&0x0000FF00)) colTmp&=~0x0000FF00;
-	    	if (!(p1&0x00FF0000)) colTmp&=~0x00FF0000;
-	    	if (!(p1&0xFF000000)) colTmp&=~0xFF000000;	    	
-	    	p[0] = p1|colTmp;
-	    	colTmp=col;
-	    	if (!(p2&0x000000FF)) colTmp&=~0x000000FF;
-	    	if (!(p2&0x0000FF00)) colTmp&=~0x0000FF00;
-	    	if (!(p2&0x00FF0000)) colTmp&=~0x00FF0000;
-	    	if (!(p2&0xFF000000)) colTmp&=~0xFF000000;	    	
-	    	p[1] = p2|colTmp;
-	    } else {
-	    	p[0] = p[1] = 0;
-	    }
-	    p+=512/4;
-	    non_zero |= p1 | p2;
-	}
-	break;
-    }
-    return (non_zero ? TRUE : BLANK_TILE);
+	uint32	opaque = (p + 0x7f7f7f7f) & 0x80808080;		// bit 7 of each opaque pixel
+	return p | (col & ((opaque << 1) - (opaque >> 7)));
 }
 
-
-uint8 pspConvertTileHires (uint8 *pCache, uint32 TileAddr,uint32 col)
+// Hires tiles are drawn at half their width, which only shows the odd pixels.
+// Even pixels that are not transparent are moved there.
+static inline uint32 pspKeepEvenPixels (uint32 p)
 {
-    register uint8 *tp = &VRAM[TileAddr];
-    uint32 *p = (uint32 *) pCache;
-    uint32 non_zero = 0;
-    uint8 line;
-    uint32 colTmp;
-    
-    col=(col<<24)|(col<<16)|(col<<8)|col;
-
-    switch (GPUPack.BG.BitShift)
-    {
-    case 8:
-	for (line = 8; line != 0; line--, tp += 2)
-	{
-	    uint32 p1 = 0;
-	    uint32 p2 = 0;
-	    register uint8 pix;
-
-	    if ((pix = *(tp + 0)))
-	    {
-		p1 |= odd_high[0][pix >> 4];
-		p2 |= odd_low[0][pix & 0xf];
-	    }
-	    if ((pix = *(tp + 1)))
-	    {
-		p1 |= even_high[0][pix >> 4];
-		p2 |= even_low[0][pix & 0xf];
-	    }
-	    if ((pix = *(tp + 16)))
-	    {
-		p1 |= odd_high[1][pix >> 4];
-		p2 |= odd_low[1][pix & 0xf];
-	    }
-	    if ((pix = *(tp + 17)))
-	    {
-		p1 |= even_high[1][pix >> 4];
-		p2 |= even_low[1][pix & 0xf];
-	    }
-	    if ((pix = *(tp + 32)))
-	    {
-		p1 |= odd_high[2][pix >> 4];
-		p2 |= odd_low[2][pix & 0xf];
-	    }
-	    if ((pix = *(tp + 33)))
-	    {
-		p1 |= even_high[2][pix >> 4];
-		p2 |= even_low[2][pix & 0xf];
-	    }
-	    if ((pix = *(tp + 48)))
-	    {
-		p1 |= odd_high[3][pix >> 4];
-		p2 |= odd_low[3][pix & 0xf];
-	    }
-	    if ((pix = *(tp + 49)))
-	    {
-		p1 |= even_high[3][pix >> 4];
-		p2 |= even_low[3][pix & 0xf];
-	    }
-	    p[0] = p1;//|col;
-	    p[1] = p2;//|col;
-	    p+=512/4;
-	    non_zero |= p1 | p2;
-	}
-	break;
-
-    case 4:
-	for (line = 8; line != 0; line--, tp += 2)
-	{
-	    uint32 p1 = 0;
-	    uint32 p2 = 0;
-	    register uint8 pix;
-	    if ((pix = *(tp + 0)))
-	    {
-		p1 |= odd_high[0][pix >> 4];
-		p2 |= odd_low[0][pix & 0xf];
-	    }
-	    if ((pix = *(tp + 1)))
-	    {
-		p1 |= even_high[0][pix >> 4];
-		p2 |= even_low[0][pix & 0xf];
-	    }
-	    if ((pix = *(tp + 16)))
-	    {
-		p1 |= odd_high[1][pix >> 4];
-		p2 |= odd_low[1][pix & 0xf];
-	    }
-	    if ((pix = *(tp + 17)))
-	    {
-		p1 |= even_high[1][pix >> 4];
-		p2 |= even_low[1][pix & 0xf];
-	    }
-	    non_zero |= p1 | p2;
-	    if (non_zero) {
-			//hirez FIX
-			if(p1&0x00FF0000)p1=(p1&0x00FFFFFF) | ((p1&0x00FF0000)<<8);
-			if(p1&0x000000FF)p1=(p1&0xFFFF00FF) | ((p1&0x000000FF)<<8);
-			if(p2&0x00FF0000)p2=(p2&0x00FFFFFF) | ((p2&0x00FF0000)<<8);
-			if(p2&0x000000FF)p2=(p2&0xFFFF00FF) | ((p2&0x000000FF)<<8);
-			//orign
-	    	colTmp=col;
-	    	if (!(p1&0x000000FF)) colTmp&=~0x000000FF;
-	    	if (!(p1&0x0000FF00)) colTmp&=~0x0000FF00;
-	    	if (!(p1&0x00FF0000)) colTmp&=~0x00FF0000;
-	    	if (!(p1&0xFF000000)) colTmp&=~0xFF000000;	    	
-	    	p[0] = p1|colTmp;
-	    	colTmp=col;
-	    	if (!(p2&0x000000FF)) colTmp&=~0x000000FF;
-	    	if (!(p2&0x0000FF00)) colTmp&=~0x0000FF00;
-	    	if (!(p2&0x00FF0000)) colTmp&=~0x00FF0000;
-	    	if (!(p2&0xFF000000)) colTmp&=~0xFF000000;	    	
-	    	p[1] = p2|colTmp;
-	    } else {
-	    	p[0] = p[1] = 0;
-	    }
-	    p+=512/4;
-	    
-	}
-	break;
-
-    case 2:
-	for (line = 8; line != 0; line--, tp += 2)
-	{
-	    uint32 p1 = 0;
-	    uint32 p2 = 0;
-	    register uint8 pix;
-	    if ((pix = *(tp + 0)))
-	    {
-		p1 |= odd_high[0][pix >> 4];
-		p2 |= odd_low[0][pix & 0xf];
-	    }
-	    if ((pix = *(tp + 1)))
-	    {
-		p1 |= even_high[0][pix >> 4];
-		p2 |= even_low[0][pix & 0xf];
-	    }
-	    non_zero |= p1 | p2;
-	    if (non_zero) {
-			//hirez FIX
-			if(p1&0x00FF0000)p1=(p1&0x00FFFFFF) | ((p1&0x00FF0000)<<8);
-			if(p1&0x000000FF)p1=(p1&0xFFFF00FF) | ((p1&0x000000FF)<<8);
-			if(p2&0x00FF0000)p2=(p2&0x00FFFFFF) | ((p2&0x00FF0000)<<8);
-			if(p2&0x000000FF)p2=(p2&0xFFFF00FF) | ((p2&0x000000FF)<<8);
-			//orign
-	    	colTmp=col;
-	    	if (!(p1&0x000000FF)) colTmp&=~0x000000FF;
-	    	if (!(p1&0x0000FF00)) colTmp&=~0x0000FF00;
-	    	if (!(p1&0x00FF0000)) colTmp&=~0x00FF0000;
-	    	if (!(p1&0xFF000000)) colTmp&=~0xFF000000;	    	
-	    	p[0] = p1|colTmp;
-	    	colTmp=col;
-	    	if (!(p2&0x000000FF)) colTmp&=~0x000000FF;
-	    	if (!(p2&0x0000FF00)) colTmp&=~0x0000FF00;
-	    	if (!(p2&0x00FF0000)) colTmp&=~0x00FF0000;
-	    	if (!(p2&0xFF000000)) colTmp&=~0xFF000000;	    	
-	    	p[1] = p2|colTmp;
-	    } else {
-	    	p[0] = p[1] = 0;
-	    }
-	    p+=512/4;
-	    non_zero |= p1 | p2;
-	}
-	break;
-    }
-    return (non_zero ? TRUE : BLANK_TILE);
+	if (p & 0x00ff0000) p = (p & 0x00ffffff) | ((p & 0x00ff0000) << 8);
+	if (p & 0x000000ff) p = (p & 0xffff00ff) | ((p & 0x000000ff) << 8);
+	return p;
 }
 
+// Converts the tile at TileAddr to 8 bits per pixel. Returns false if all of it
+// is transparent.
+template<int BITS, bool HIRES>
+static bool pspConvertPlanes (uint32 *dest, uint32 TileAddr, uint32 col)
+{
+	typedef uint16 __attribute__((may_alias)) planes_t;
 
+	const uint8	*tp = &VRAM[TileAddr];
+	uint32		non_zero = 0;
 
-void pspDrawTile16 (uint32 Tile, s32 x,s32 y, uint32 StartLine,uint32 LineCount,short realZ2) {		
-	uint32 u,v,col,TileKey,TileNumber,TileAddr;		
-	tile_cache_t *cache_ptr;
-	uint8 *pCache;
-  
-	TileAddr = GPUPack.BG.TileAddress + ((Tile & 0x3ff) << GPUPack.BG.TileShift);
-	if (Tile & 0x100) TileAddr += GPUPack.BG.NameSelect; 
-	TileAddr &= 0xffff; 
-	TileNumber = (TileAddr >> GPUPack.BG.TileShift);
-    
-	if (GPUPack.BG.DirectColourMode) col=0;     
+	col *= 0x01010101;
+
+	for (int line = 0; line < 8; line++, tp += 2, dest += 512 / 4)
+	{
+		uint32	p1 = 0, p2 = 0;
+
+		for (int plane = 0; plane < BITS / 2; plane++)
+		{
+			uint32	pix = *(const planes_t *) (tp + plane * 16);
+
+			if (pix)
+			{
+				p1 |= odd_high[plane][(pix >> 4) & 0xf] | even_high[plane][pix >> 12];
+				p2 |= odd_low[plane][pix & 0xf] | even_low[plane][(pix >> 8) & 0xf];
+			}
+		}
+
+		non_zero |= p1 | p2;
+
+		if (BITS != 8 && (p1 | p2))
+		{
+			if (HIRES)
+			{
+				p1 = pspKeepEvenPixels(p1);
+				p2 = pspKeepEvenPixels(p2);
+			}
+			p1 = pspAddPalette(p1, col);
+			p2 = pspAddPalette(p2, col);
+		}
+
+		dest[0] = p1;
+		dest[1] = p2;
+	}
+
+	return non_zero != 0;
+}
+
+template<bool HIRES>
+static bool pspConvertTile (uint8 *pCache, uint32 TileAddr, uint32 col)
+{
+	switch (GPUPack.BG.BitShift)
+	{
+		case 8:  return pspConvertPlanes<8, HIRES>((uint32 *) pCache, TileAddr, col);
+		case 4:  return pspConvertPlanes<4, HIRES>((uint32 *) pCache, TileAddr, col);
+		default: return pspConvertPlanes<2, HIRES>((uint32 *) pCache, TileAddr, col);
+	}
+}
+
+// Finds the position of a tile in the texture, converting it if it is not in
+// the cache. Returns false if there is nothing to draw.
+template<bool HIRES>
+static inline bool pspFindTile (uint32 Tile, uint32 &u, uint32 &v)
+{
+	uint32 TileAddr = GPUPack.BG.TileAddress + ((Tile & 0x3ff) << GPUPack.BG.TileShift);
+	if (Tile & 0x100) TileAddr += GPUPack.BG.NameSelect;
+	TileAddr &= 0xffff;
+
+	uint32 col;
+	if (GPUPack.BG.DirectColourMode) col = 0;
 	else col = (((Tile >> 10) & GPUPack.BG.PaletteMask) << GPUPack.BG.PaletteShift) + GPUPack.BG.StartPalette;
-    
-	TileKey=TileNumber|(col<<14)|(current_bitshift<<12); //TileNumber is TileAddr(16) >> TileShift(min 4) => max 12bits
 
-	cache_ptr=tile_get_cache(current_bitshift,TileKey);
+	const int cache_num = current_bitshift;
+	uint32 TileKey = (TileAddr >> GPUPack.BG.TileShift) | (col << 14) | (cache_num << 12); //TileAddr(16) >> TileShift(min 4) => max 12bits
+	tile_cache_t *cache_ptr = tile_get_cache(cache_num, TileKey);
+
 	if (!cache_ptr) {//tile not cached
-  		if (tile_cached[current_bitshift]==(TILE_CACHE_SIZE-1)) {  	
-  			tile_clean_cache(current_bitshift,0);
-  			if (tile_cached[current_bitshift]==(TILE_CACHE_SIZE-1)) {debug_log("cache full!!!");return;}  			
-  		}
+		if (tile_cached[cache_num] == (TILE_CACHE_SIZE-1)) {
+			tile_clean_cache(cache_num, 0);
+			if (tile_cached[cache_num] == (TILE_CACHE_SIZE-1)) {debug_log("cache full!!!"); return false;}
+		}
+		cache_ptr = tile_insert_cache(cache_num, TileKey);
 
-  		cache_ptr=tile_insert_cache(current_bitshift,TileKey);
-		  	  	
-  		u=(cache_ptr->text_idx&63)<<3;
-  		v=(cache_ptr->text_idx>>6)<<3;
-   		pCache = tile_texture[current_bitshift]+(v<<9)+u;
-   		if ((cache_ptr->tile_type=pspConvertTile ((u8*)NO_CPU_CACHE(pCache), TileAddr,col)==BLANK_TILE)) return;
-   	
-  }else{
-    if (cache_ptr->tile_type==BLANK_TILE) return;
-    u=(cache_ptr->text_idx&63)<<3;
-		v=(cache_ptr->text_idx>>6)<<3;
-  }
-  
-  if (vertices_ptr[current_bitshift]==vertices_end[current_bitshift]){
-  	debug_log("!!ran out of vertices !!");
-  	return;
-  }
-
-	
-	vertices_ptr[current_bitshift][0].x = x; vertices_ptr[current_bitshift][0].y = y/*-StartLine*/; vertices_ptr[current_bitshift][0].z = realZ2;		
-	vertices_ptr[current_bitshift][1].x = x+8; vertices_ptr[current_bitshift][1].y = y+LineCount/*-StartLine+8*/; vertices_ptr[current_bitshift][1].z = realZ2;				
-	if (!(Tile & (V_FLIP | H_FLIP))) {//NO FLIP
-		vertices_ptr[current_bitshift][0].u = u; vertices_ptr[current_bitshift][0].v = v+StartLine;		
-		vertices_ptr[current_bitshift][1].u = u+8; vertices_ptr[current_bitshift][1].v = v+StartLine+LineCount;		
-	}else if (!(Tile & V_FLIP)) {//HFLIP
-		vertices_ptr[current_bitshift][1].u = u; vertices_ptr[current_bitshift][0].v = v+StartLine;		
-		vertices_ptr[current_bitshift][0].u = u+8; vertices_ptr[current_bitshift][1].v = v+StartLine+LineCount;			
-	}else if (Tile & H_FLIP) {//HFLIP & VFLIP						
-		vertices_ptr[current_bitshift][1].u = u; vertices_ptr[current_bitshift][1].v = v+8-StartLine-LineCount;
-		vertices_ptr[current_bitshift][0].u = u+8; vertices_ptr[current_bitshift][0].v = v+8-StartLine;
-	}else {//VFLIP
-		vertices_ptr[current_bitshift][0].u = u; vertices_ptr[current_bitshift][1].v = v+8-StartLine-LineCount;
-		vertices_ptr[current_bitshift][1].u = u+8; vertices_ptr[current_bitshift][0].v = v+8-StartLine;
+		uint8 *pCache = tile_texture[cache_num] + ((cache_ptr->text_idx >> 6) << 12) + ((cache_ptr->text_idx & 63) << 3);
+		cache_ptr->tile_type = pspConvertTile<HIRES>((u8*)NO_CPU_CACHE(pCache), TileAddr, col) ? TRUE : BLANK_TILE;
 	}
-	vertices_ptr[current_bitshift]+=2;				
 
+	u = (cache_ptr->text_idx & 63) << 3;
+	v = (cache_ptr->text_idx >> 6) << 3;
+	return cache_ptr->tile_type != BLANK_TILE;
 }
 
-void pspDrawClippedTile16 (uint32 Tile, s32 x,s32 y,uint32 StartPixel, uint32 Width,uint32 StartLine, uint32 LineCount,short realZ2) {		
-#ifdef DEBUG_TILE
-return;	
-#endif
-	uint32 u,v,col,TileKey,TileNumber,TileAddr;		
-	tile_cache_t *cache_ptr;
-  uint8 *pCache;
-  
-  TileAddr = GPUPack.BG.TileAddress + ((Tile & 0x3ff) << GPUPack.BG.TileShift);
-  if (Tile & 0x100) TileAddr += GPUPack.BG.NameSelect; 
-  TileAddr &= 0xffff; 
-  TileNumber = (TileAddr >> GPUPack.BG.TileShift);
-    
-  if (GPUPack.BG.DirectColourMode) col=0;     
-  else col = (((Tile >> 10) & GPUPack.BG.PaletteMask) << GPUPack.BG.PaletteShift) + GPUPack.BG.StartPalette;
-    
-  TileKey=TileNumber|(col<<14)|(current_bitshift<<12); //TileNumber is TileAddr(16) >> TileShift(min 4) => max 12bits
-  cache_ptr=tile_get_cache(current_bitshift,TileKey);
-  if (!cache_ptr) {//tile not cached
-  	if (tile_cached[current_bitshift]==(TILE_CACHE_SIZE-1)) {
-  		tile_clean_cache(current_bitshift,0);  			  		
-  		if (tile_cached[current_bitshift]==(TILE_CACHE_SIZE-1)) {debug_log("cache full!!!");return;}  			
-  	}
-  	cache_ptr=tile_insert_cache(current_bitshift,TileKey);  	
-  	
-  	u=(cache_ptr->text_idx&63)<<3;
-  	v=(cache_ptr->text_idx>>6)<<3;  	
-   	pCache = tile_texture[current_bitshift]+(v<<9)+u;
-   	if ((cache_ptr->tile_type=pspConvertTile ((u8*)NO_CPU_CACHE(pCache), TileAddr,col)==BLANK_TILE)) return;   	
-  }else{
-    if (cache_ptr->tile_type==BLANK_TILE) return;
-    u=(cache_ptr->text_idx&63)<<3;
-		v=(cache_ptr->text_idx>>6)<<3;  	
-  }
-  
-  if (vertices_ptr[current_bitshift]==vertices_end[current_bitshift]){
-  	debug_log("!!ran out of vertices !!");
-  	return;
-  }
-        		
-	vertices_ptr[current_bitshift][0].x = x+StartPixel; vertices_ptr[current_bitshift][0].y = y; vertices_ptr[current_bitshift][0].z = realZ2;		
-	vertices_ptr[current_bitshift][1].x = x+StartPixel+Width; vertices_ptr[current_bitshift][1].y = y+LineCount; vertices_ptr[current_bitshift][1].z = realZ2;		
-				
-	if (!(Tile & (V_FLIP | H_FLIP))) {//NO FLIP
-		vertices_ptr[current_bitshift][0].u = u+StartPixel; vertices_ptr[current_bitshift][0].v = v+StartLine;
-		vertices_ptr[current_bitshift][1].u = u+StartPixel+Width; vertices_ptr[current_bitshift][1].v = v+StartLine+LineCount;
-	}else if (!(Tile & V_FLIP)) {//HFLIP
-		vertices_ptr[current_bitshift][1].u = u+8-StartPixel-Width; vertices_ptr[current_bitshift][0].v = v+StartLine;
-		vertices_ptr[current_bitshift][0].u = u+8-StartPixel; vertices_ptr[current_bitshift][1].v = v+StartLine+LineCount;
+// Adds a sprite showing the given part of the tile at u, v. Vertices are in
+// uncached memory, so the 10 halfwords are written as 5 words.
+static inline void pspAddSprite (uint32 Tile, uint32 u, uint32 v, s32 x0, s32 x1, s32 y, uint32 StartPixel, uint32 Width, uint32 StartLine, uint32 LineCount, short z)
+{
+	typedef uint32 __attribute__((may_alias)) vertex_word_t;
+	struct Vertex *vertex = vertices_ptr[current_bitshift];
+	uint32 u0, u1, v0, v1;
+
+	if (vertex == vertices_end[current_bitshift]) {
+		debug_log("!!ran out of vertices !!");
+		return;
 	}
-	else if (Tile & H_FLIP) {//HFLIP & VFLIP
-		vertices_ptr[current_bitshift][1].u = u+8-StartPixel-Width; vertices_ptr[current_bitshift][1].v = v+8-StartLine-LineCount;
-		vertices_ptr[current_bitshift][0].u = u+8-StartPixel; vertices_ptr[current_bitshift][0].v = v+8-StartLine;
-	}else {//VFLIP
-		vertices_ptr[current_bitshift][0].u = u+StartPixel; vertices_ptr[current_bitshift][1].v = v+8-StartLine-LineCount;
-		vertices_ptr[current_bitshift][1].u = u+StartPixel+Width; vertices_ptr[current_bitshift][0].v = v+8-StartLine;
-	}				
-	vertices_ptr[current_bitshift]+=2;
+
+	if (Tile & H_FLIP) {
+		u0 = u + 8 - StartPixel;
+		u1 = u0 - Width;
+	} else {
+		u0 = u + StartPixel;
+		u1 = u0 + Width;
+	}
+	if (Tile & V_FLIP) {
+		v0 = v + 8 - StartLine;
+		v1 = v0 - LineCount;
+	} else {
+		v0 = v + StartLine;
+		v1 = v0 + LineCount;
+	}
+
+	vertex_word_t *w = (vertex_word_t *) vertex;
+	uint32 z16 = (uint16) z;
+	w[0] = u0 | (v0 << 16);
+	w[1] = (uint16) x0 | ((uint32) y << 16);
+	w[2] = z16 | (u1 << 16);
+	w[3] = v1 | ((uint32) x1 << 16);
+	w[4] = (uint16) (y + LineCount) | (z16 << 16);
+
+	vertices_ptr[current_bitshift] = vertex + 2;
 }
 
+void pspDrawTile16 (uint32 Tile, s32 x,s32 y, uint32 StartLine,uint32 LineCount,short realZ2) {
+	uint32 u, v;
+	if (pspFindTile<false>(Tile, u, v))
+		pspAddSprite(Tile, u, v, x, x + 8, y, 0, 8, StartLine, LineCount, realZ2);
+}
+
+void pspDrawClippedTile16 (uint32 Tile, s32 x,s32 y,uint32 StartPixel, uint32 Width,uint32 StartLine, uint32 LineCount,short realZ2) {
+	uint32 u, v;
+	if (pspFindTile<false>(Tile, u, v))
+		pspAddSprite(Tile, u, v, x + StartPixel, x + StartPixel + Width, y, StartPixel, Width, StartLine, LineCount, realZ2);
+}
 
 void pspDrawHiResTile16 (uint32 Tile, s32 x,s32 y, uint32 StartLine,uint32 LineCount,short realZ2) {
-#ifdef DEBUG_TILE
-return;	
-#endif
-	uint32 u,v,col,TileKey,TileNumber,TileAddr;		
-	tile_cache_t *cache_ptr;
-  uint8 *pCache;
-  
-  TileAddr = GPUPack.BG.TileAddress + ((Tile & 0x3ff) << GPUPack.BG.TileShift);
-  if (Tile & 0x100) TileAddr += GPUPack.BG.NameSelect; 
-  TileAddr &= 0xffff; 
-  TileNumber = (TileAddr >> GPUPack.BG.TileShift);
-    
-  if (GPUPack.BG.DirectColourMode) col=0;     
-  else col = (((Tile >> 10) & GPUPack.BG.PaletteMask) << GPUPack.BG.PaletteShift) + GPUPack.BG.StartPalette;
-    
-  TileKey=TileNumber|(col<<14)|(current_bitshift<<12); //TileNumber is TileAddr(16) >> TileShift(min 4) => max 12bits
-
-  cache_ptr=tile_get_cache(current_bitshift,TileKey);
-  if (!cache_ptr) {//tile not cached
-  	if (tile_cached[current_bitshift]==(TILE_CACHE_SIZE-1)) {  	
-  		tile_clean_cache(current_bitshift,0);
-  		if (tile_cached[current_bitshift]==(TILE_CACHE_SIZE-1)) {debug_log("cache full!!!");return;}  			
-  	}
-
-  	cache_ptr=tile_insert_cache(current_bitshift,TileKey);  	
-  	  	
-  	u=(cache_ptr->text_idx&63)<<3;
-  	v=(cache_ptr->text_idx>>6)<<3;
-   	pCache = tile_texture[current_bitshift]+(v<<9)+u;
-   	if ((cache_ptr->tile_type=pspConvertTileHires ((u8*)NO_CPU_CACHE(pCache), TileAddr,col)==BLANK_TILE)) return;
-   	
-  }else{
-    if (cache_ptr->tile_type==BLANK_TILE) return;
-    u=(cache_ptr->text_idx&63)<<3;
-		v=(cache_ptr->text_idx>>6)<<3;
-  }
-  
-  if (vertices_ptr[current_bitshift]==vertices_end[current_bitshift]){
-  	debug_log("!!ran out of vertices !!");
-  	return;
-  }
-
-	vertices_ptr[current_bitshift][0].x = x; vertices_ptr[current_bitshift][0].y = y; vertices_ptr[current_bitshift][0].z = realZ2;		
-	vertices_ptr[current_bitshift][1].x = x+4; vertices_ptr[current_bitshift][1].y = y+LineCount; vertices_ptr[current_bitshift][1].z = realZ2;				
-	if (!(Tile & (V_FLIP | H_FLIP))) {//NO FLIP
-		vertices_ptr[current_bitshift][0].u = u; vertices_ptr[current_bitshift][0].v = v+StartLine;
-		vertices_ptr[current_bitshift][1].u = u+8; vertices_ptr[current_bitshift][1].v = v+StartLine+LineCount;
-	}else if (!(Tile & V_FLIP)) {//HFLIP
-		vertices_ptr[current_bitshift][1].u = u; vertices_ptr[current_bitshift][0].v = v+StartLine;
-		vertices_ptr[current_bitshift][0].u = u+8; vertices_ptr[current_bitshift][1].v = v+StartLine+LineCount;
-	}else if (Tile & H_FLIP) {//HFLIP & VFLIP						
-		vertices_ptr[current_bitshift][1].u = u; vertices_ptr[current_bitshift][1].v = v+8-StartLine-LineCount;
-		vertices_ptr[current_bitshift][0].u = u+8; vertices_ptr[current_bitshift][0].v = v+8-StartLine;
-	}else {//VFLIP
-		vertices_ptr[current_bitshift][0].u = u; vertices_ptr[current_bitshift][1].v = v+8-StartLine-LineCount;
-		vertices_ptr[current_bitshift][1].u = u+8; vertices_ptr[current_bitshift][0].v = v+8-StartLine;
-	}
-	vertices_ptr[current_bitshift]+=2;				
-
+	uint32 u, v;
+	if (pspFindTile<true>(Tile, u, v))
+		pspAddSprite(Tile, u, v, x, x + 4, y, 0, 8, StartLine, LineCount, realZ2);
 }
 
 void pspDrawHiResClippedTile16 (uint32 Tile, s32 x,s32 y,uint32 StartPixel, uint32 Width,uint32 StartLine, uint32 LineCount,short realZ2) {
-#ifdef DEBUG_TILE
-return;	
-#endif
-	uint32 u,v,col,TileKey,TileNumber,TileAddr;		
-	tile_cache_t *cache_ptr;
-  uint8 *pCache;
-  
-  TileAddr = GPUPack.BG.TileAddress + ((Tile & 0x3ff) << GPUPack.BG.TileShift);
-  if (Tile & 0x100) TileAddr += GPUPack.BG.NameSelect; 
-  TileAddr &= 0xffff; 
-  TileNumber = (TileAddr >> GPUPack.BG.TileShift);
-    
-  if (GPUPack.BG.DirectColourMode) col=0;     
-  else col = (((Tile >> 10) & GPUPack.BG.PaletteMask) << GPUPack.BG.PaletteShift) + GPUPack.BG.StartPalette;
-    
-  TileKey=TileNumber|(col<<14)|(current_bitshift<<12); //TileNumber is TileAddr(16) >> TileShift(min 4) => max 12bits
-  cache_ptr=tile_get_cache(current_bitshift,TileKey);
-  if (!cache_ptr) {//tile not cached
-  	if (tile_cached[current_bitshift]==(TILE_CACHE_SIZE-1)) {
-  		tile_clean_cache(current_bitshift,0);  			  		
-  		if (tile_cached[current_bitshift]==(TILE_CACHE_SIZE-1)) {debug_log("cache full!!!");return;}  			
-  	}
-  	cache_ptr=tile_insert_cache(current_bitshift,TileKey);  	
-  	
-  	u=(cache_ptr->text_idx&63)<<3;
-  	v=(cache_ptr->text_idx>>6)<<3;  	
-   	pCache = tile_texture[current_bitshift]+(v<<9)+u;
-   	if ((cache_ptr->tile_type=pspConvertTileHires ((u8*)NO_CPU_CACHE(pCache), TileAddr,col)==BLANK_TILE)) return;   	
-  }else{
-    if (cache_ptr->tile_type==BLANK_TILE) return;
-    u=(cache_ptr->text_idx&63)<<3;
-		v=(cache_ptr->text_idx>>6)<<3;  	
-  }
-  
-  if (vertices_ptr[current_bitshift]==vertices_end[current_bitshift]){
-  	debug_log("!!ran out of vertices !!");
-  	return;
-  }
-        		
-	vertices_ptr[current_bitshift][0].x = x+(StartPixel>>1); vertices_ptr[current_bitshift][0].y = y; vertices_ptr[current_bitshift][0].z = realZ2;		
-	vertices_ptr[current_bitshift][1].x = x+((StartPixel+Width)>>1); vertices_ptr[current_bitshift][1].y = y+LineCount; vertices_ptr[current_bitshift][1].z = realZ2;
-				
-	if (!(Tile & (V_FLIP | H_FLIP))) {//NO FLIP
-		vertices_ptr[current_bitshift][0].u = u+StartPixel; vertices_ptr[current_bitshift][0].v = v+StartLine;
-		vertices_ptr[current_bitshift][1].u = u+StartPixel+Width; vertices_ptr[current_bitshift][1].v = v+StartLine+LineCount;
-	}else if (!(Tile & V_FLIP)) {//HFLIP
-		vertices_ptr[current_bitshift][1].u = u+8-StartPixel-Width; vertices_ptr[current_bitshift][0].v = v+StartLine;
-		vertices_ptr[current_bitshift][0].u = u+8-StartPixel; vertices_ptr[current_bitshift][1].v = v+StartLine+LineCount;
-	}
-	else if (Tile & H_FLIP) {//HFLIP & VFLIP
-		vertices_ptr[current_bitshift][1].u = u+8-StartPixel-Width; vertices_ptr[current_bitshift][1].v = v+8-StartLine-LineCount;
-		vertices_ptr[current_bitshift][0].u = u+8-StartPixel; vertices_ptr[current_bitshift][0].v = v+8-StartLine;
-	}else {//VFLIP
-		vertices_ptr[current_bitshift][0].u = u+StartPixel; vertices_ptr[current_bitshift][1].v = v+8-StartLine-LineCount;
-		vertices_ptr[current_bitshift][1].u = u+StartPixel+Width; vertices_ptr[current_bitshift][0].v = v+8-StartLine;
-	}				
-	vertices_ptr[current_bitshift]+=2;
+	uint32 u, v;
+	if (pspFindTile<true>(Tile, u, v))
+		pspAddSprite(Tile, u, v, x + (StartPixel >> 1), x + ((StartPixel + Width) >> 1), y, StartPixel, Width, StartLine, LineCount, realZ2);
 }
 
-
-
 void pspDrawLargePixel16 (uint32 Tile, s32 x,s32 y,uint32 StartPixel, uint32 Pixels,uint32 StartLine, uint32 LineCount,short realZ2) {
-#ifdef DEBUG_TILE
-return;	
-#endif
-	uint32 u,v,col,TileKey,TileNumber,TileAddr;		
-	tile_cache_t *cache_ptr;
-  uint8 *pCache;
-  
-  TileAddr = GPUPack.BG.TileAddress + ((Tile & 0x3ff) << GPUPack.BG.TileShift);
-  if (Tile & 0x100) TileAddr += GPUPack.BG.NameSelect; 
-  TileAddr &= 0xffff; 
-  TileNumber = (TileAddr >> GPUPack.BG.TileShift);
-    
-  if (GPUPack.BG.DirectColourMode) col=0;     
-  else col = (((Tile >> 10) & GPUPack.BG.PaletteMask) << GPUPack.BG.PaletteShift) + GPUPack.BG.StartPalette;
-    
-  TileKey=TileNumber|(col<<14)|(current_bitshift<<12); //TileNumber is TileAddr(16) >> TileShift(min 4) => max 12bits
-  cache_ptr=tile_get_cache(current_bitshift,TileKey);
-  if (!cache_ptr) {//tile not cached
-  	if (tile_cached[current_bitshift]==(TILE_CACHE_SIZE-1)) {
-  		tile_clean_cache(current_bitshift,0);  			  		
-  		if (tile_cached[current_bitshift]==(TILE_CACHE_SIZE-1)) {debug_log("cache full!!!");return;}  			
-  	}
-  	cache_ptr=tile_insert_cache(current_bitshift,TileKey);  	
-  	
-  	u=(cache_ptr->text_idx&63)<<3;
-  	v=(cache_ptr->text_idx>>6)<<3;  	
-   	pCache = tile_texture[current_bitshift]+(v<<9)+u;
-   	if ((cache_ptr->tile_type=pspConvertTile ((u8*)NO_CPU_CACHE(pCache), TileAddr,col)==BLANK_TILE)) return;   	
-  }else{
-    if (cache_ptr->tile_type==BLANK_TILE) return;
-    u=(cache_ptr->text_idx&63)<<3;
-		v=(cache_ptr->text_idx>>6)<<3;  	
-  }
-  
-  if (_verticesCol_ptr==_verticesCol_end){
-  	debug_log("!!ran out of vertices !!");
-  	return;
-  }
-        		
-	_verticesCol_ptr[0].x = x; _verticesCol_ptr[0].y = y; _verticesCol_ptr[0].z = realZ2;		
+	uint32 u, v;
+	if (!pspFindTile<false>(Tile, u, v)) return;
+
+	if (_verticesCol_ptr==_verticesCol_end){
+		debug_log("!!ran out of vertices !!");
+		return;
+	}
+
+	u += (Tile & H_FLIP) ? 7 - StartPixel : StartPixel;
+	v += (Tile & V_FLIP) ? 7 - StartLine : StartLine;
+
+	_verticesCol_ptr[0].x = x; _verticesCol_ptr[0].y = y; _verticesCol_ptr[0].z = realZ2;
 	_verticesCol_ptr[1].x = x+Pixels; _verticesCol_ptr[1].y = y+LineCount; _verticesCol_ptr[1].z = realZ2;
-				
-	if (!(Tile & (V_FLIP | H_FLIP))) {//NO FLIP
-		u+=StartPixel;
-		v+=StartLine;		
-	}else if (!(Tile & V_FLIP)) {//HFLIP
-		u+=7-StartPixel;
-		v+=StartLine;
-	}else if (Tile & H_FLIP) {//HFLIP & VFLIP
-		u+=7-StartPixel;
-		v+=7-StartLine;
-	}else {//VFLIP
-		u+=StartPixel;
-		v+=7-StartLine;
-	}	
 	_verticesCol_ptr[0].u=u;
 	_verticesCol_ptr[1].u=u+1;
 	_verticesCol_ptr[0].v=v;
 	_verticesCol_ptr[1].v=v+1;
-	
-	//_verticesCol_ptr[0].color=_verticesCol_ptr[1].color=GPUPack.GFX.ScreenColors[tile_texture[current_bitshift][(v<<9)|u]];
 	_verticesCol_ptr+=2;
 }
-
-#ifdef GFX_TILE_ME
-void pspDrawClippedTile16_me (uint32 Tile, s32 x,s32 y, uint32 StartPixel, uint32 Width, uint32 StartLine, uint32 LineCount,short realZ2) {		
-#ifdef DEBUG_TILE
-return;	
-#endif
-	
-	uint32 u,v,col,TileKey,TileNumber,TileAddr;		
-	tile_cache_t *cache_ptr;
-  uint8 *pCache;
-
-  int current_bitshift = ME_GFX->current_bitshift;
-  Vertex* *vertices_ptr = ME_GFX->vertices_ptr;
-  
-  TileAddr = ME_GFX->TileAddress + ((Tile & 0x3ff) << ME_GFX->TileShift);
-  if (Tile & 0x100) TileAddr += ME_GFX->NameSelect; 
-  TileAddr &= 0xffff; 
-  TileNumber = (TileAddr >> ME_GFX->TileShift);
-    
-  if (ME_GFX->DirectColourMode) col=0;     
-  else col = (((Tile >> 10) & ME_GFX->PaletteMask) << ME_GFX->PaletteShift) + ME_GFX->StartPalette;
-    
-  TileKey=TileNumber|(col<<14)|(current_bitshift<<12); //TileNumber is TileAddr(16) >> TileShift(min 4) => max 12bits
-  cache_ptr=tile_get_cache(current_bitshift,TileKey);
-  if (!cache_ptr) {//tile not cached
-  	if (tile_cached[current_bitshift]==(TILE_CACHE_SIZE-1)) {
-  		tile_clean_cache(current_bitshift,0);  			  		
-  		if (tile_cached[current_bitshift]==(TILE_CACHE_SIZE-1)) {debug_log("cache full!!!");return;}  			
-  	}
-  	cache_ptr=tile_insert_cache(current_bitshift,TileKey);  	
-  	
-  	u=(cache_ptr->text_idx&63)<<3;
-  	v=(cache_ptr->text_idx>>6)<<3;  	
-   	pCache = tile_texture[current_bitshift]+(v<<9)+u;
-   	if ((cache_ptr->tile_type=pspConvertTile ((u8*)NO_CPU_CACHE(pCache), TileAddr,col)==BLANK_TILE)) return;   	
-  }else{
-    if (cache_ptr->tile_type==BLANK_TILE) return;
-    u=(cache_ptr->text_idx&63)<<3;
-		v=(cache_ptr->text_idx>>6)<<3;  	
-  }
-  
-  if (vertices_ptr[current_bitshift]==vertices_end[current_bitshift]){
-  	debug_log("!!ran out of vertices !!");
-  	return;
-  }
-        		
-	vertices_ptr[current_bitshift][0].x = x+StartPixel; vertices_ptr[current_bitshift][0].y = y; vertices_ptr[current_bitshift][0].z = realZ2;		
-	vertices_ptr[current_bitshift][1].x = x+StartPixel+Width; vertices_ptr[current_bitshift][1].y = y+LineCount; vertices_ptr[current_bitshift][1].z = realZ2;		
-				
-	if (!(Tile & (V_FLIP | H_FLIP))) {//NO FLIP
-		vertices_ptr[current_bitshift][0].u = u+StartPixel; vertices_ptr[current_bitshift][0].v = v+StartLine;
-		vertices_ptr[current_bitshift][1].u = u+StartPixel+Width; vertices_ptr[current_bitshift][1].v = v+StartLine+LineCount;
-	}else if (!(Tile & V_FLIP)) {//HFLIP
-		vertices_ptr[current_bitshift][1].u = u+8-StartPixel-Width; vertices_ptr[current_bitshift][0].v = v+StartLine;
-		vertices_ptr[current_bitshift][0].u = u+8-StartPixel; vertices_ptr[current_bitshift][1].v = v+StartLine+LineCount;
-	}
-	else if (Tile & H_FLIP) {//HFLIP & VFLIP
-		vertices_ptr[current_bitshift][1].u = u+8-StartPixel-Width; vertices_ptr[current_bitshift][1].v = v+8-StartLine-LineCount;
-		vertices_ptr[current_bitshift][0].u = u+8-StartPixel; vertices_ptr[current_bitshift][0].v = v+8-StartLine;
-	}else {//VFLIP
-		vertices_ptr[current_bitshift][0].u = u+StartPixel; vertices_ptr[current_bitshift][1].v = v+8-StartLine-LineCount;
-		vertices_ptr[current_bitshift][1].u = u+StartPixel+Width; vertices_ptr[current_bitshift][0].v = v+8-StartLine;
-	}				
-	vertices_ptr[current_bitshift]+=2;
-}
-
-
-
-
-void pspDrawTile16_me        (uint32 Tile, s32 x,s32 y,                                  uint32 StartLine, uint32 LineCount,short realZ2) {		
-	uint32 u,v,col,TileKey,TileNumber,TileAddr;		
-	tile_cache_t *cache_ptr;
-	uint8 *pCache;
-  
-	int current_bitshift = ME_GFX->current_bitshift;
-	Vertex* *vertices_ptr = ME_GFX->vertices_ptr;
-
-	TileAddr = ME_GFX->TileAddress + ((Tile & 0x3ff) << ME_GFX->TileShift);
-	if (Tile & 0x100) TileAddr += ME_GFX->NameSelect; 
-	TileAddr &= 0xffff; 
-	TileNumber = (TileAddr >> ME_GFX->TileShift);
-    
-	if (ME_GFX->DirectColourMode) col=0;     
-	else col = (((Tile >> 10) & ME_GFX->PaletteMask) << ME_GFX->PaletteShift) + ME_GFX->StartPalette;
-    
-	TileKey=TileNumber|(col<<14)|(current_bitshift<<12); //TileNumber is TileAddr(16) >> TileShift(min 4) => max 12bits
-
-	cache_ptr=tile_get_cache(current_bitshift,TileKey);
-	if (!cache_ptr) {//tile not cached
-  		if (tile_cached[current_bitshift]==(TILE_CACHE_SIZE-1)) {  	
-  			tile_clean_cache(current_bitshift,0);
-  			if (tile_cached[current_bitshift]==(TILE_CACHE_SIZE-1)) {debug_log("cache full!!!");return;}  			
-  		}
-
-  		cache_ptr=tile_insert_cache(current_bitshift,TileKey);
-		  	  	
-  		u=(cache_ptr->text_idx&63)<<3;
-  		v=(cache_ptr->text_idx>>6)<<3;
-   		pCache = tile_texture[current_bitshift]+(v<<9)+u;
-   		if ((cache_ptr->tile_type=pspConvertTile ((u8*)NO_CPU_CACHE(pCache), TileAddr,col)==BLANK_TILE)) return;
-   	
-  }else{
-    if (cache_ptr->tile_type==BLANK_TILE) return;
-    u=(cache_ptr->text_idx&63)<<3;
-		v=(cache_ptr->text_idx>>6)<<3;
-  }
-  
-  if (vertices_ptr[current_bitshift]==vertices_end[current_bitshift]){
-  	debug_log("!!ran out of vertices !!");
-  	return;
-  }
-
-	
-	vertices_ptr[current_bitshift][0].x = x; vertices_ptr[current_bitshift][0].y = y/*-StartLine*/; vertices_ptr[current_bitshift][0].z = realZ2;		
-	vertices_ptr[current_bitshift][1].x = x+8; vertices_ptr[current_bitshift][1].y = y+LineCount/*-StartLine+8*/; vertices_ptr[current_bitshift][1].z = realZ2;				
-	if (!(Tile & (V_FLIP | H_FLIP))) {//NO FLIP
-		vertices_ptr[current_bitshift][0].u = u; vertices_ptr[current_bitshift][0].v = v+StartLine;		
-		vertices_ptr[current_bitshift][1].u = u+8; vertices_ptr[current_bitshift][1].v = v+StartLine+LineCount;		
-	}else if (!(Tile & V_FLIP)) {//HFLIP
-		vertices_ptr[current_bitshift][1].u = u; vertices_ptr[current_bitshift][0].v = v+StartLine;		
-		vertices_ptr[current_bitshift][0].u = u+8; vertices_ptr[current_bitshift][1].v = v+StartLine+LineCount;			
-	}else if (Tile & H_FLIP) {//HFLIP & VFLIP						
-		vertices_ptr[current_bitshift][1].u = u; vertices_ptr[current_bitshift][1].v = v+8-StartLine-LineCount;
-		vertices_ptr[current_bitshift][0].u = u+8; vertices_ptr[current_bitshift][0].v = v+8-StartLine;
-	}else {//VFLIP
-		vertices_ptr[current_bitshift][0].u = u; vertices_ptr[current_bitshift][1].v = v+8-StartLine-LineCount;
-		vertices_ptr[current_bitshift][1].u = u+8; vertices_ptr[current_bitshift][0].v = v+8-StartLine;
-	}
-	vertices_ptr[current_bitshift]+=2;				
-
-}
-
-#endif
