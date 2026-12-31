@@ -220,6 +220,10 @@ void S9xBuildDirectColourMaps (void)
 	for (uint32 p = 0; p < 8; p++)
 		for (uint32 c = 0; c < 256; c++)
 			DirectColourMaps[p][c] = BUILD_PIXEL(IPPU.XB[((c & 7) << 2) | ((p & 1) << 1)], IPPU.XB[((c & 0x38) >> 1) | (p & 2)], IPPU.XB[((c & 0xc0) >> 3) | (p & 4)]);
+
+#ifdef __PSP__
+	IPPU.DirectColourMapsNeedRebuild = FALSE;
+#endif
 }
 
 void S9xStartScreenRefresh (void)

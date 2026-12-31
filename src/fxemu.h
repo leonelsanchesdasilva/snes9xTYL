@@ -29,7 +29,7 @@ struct FxInfo_s
 	bool8	oneLineDone;
 };
 
-extern struct FxInfo_s	SuperFX;
+extern struct FxInfo_s	SuperFX S9X_NEAR;
 
 void S9xInitSuperFX (void);
 void S9xResetSuperFX (void);

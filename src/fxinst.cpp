@@ -110,6 +110,18 @@ static inline uint32 fx_getPlanes (const uint8 *row, uint32 bit)
 		cacheSize = 512; \
 	}
 
+// The interpreter reads its opcode table, the registers and the game's code for
+// every instruction. The PSP's data cache only holds two lines with the same
+// address bits, so the table and the registers must not overlap in it. Being in
+// the same section of this file (6 KB in total, the cache repeats every 8 KB)
+// ensures that. The table can't be const then, as the registers aren't.
+struct FxRegs_s	GSU;
+#ifdef S9X_USE_GP
+#define FX_TABLE	const void *
+#else
+#define FX_TABLE	const void * const
+#endif
+
 // Runs at least one instruction, then goes on until the cycle count reaches
 // the limit or the GSU stops. Returns true if it left early because the screen
 // layout changed: that is rare, and without a function call in here, all
@@ -143,7 +155,7 @@ static bool __attribute__((noinline, noclone)) fx_interpret (struct FxRegs_s *G,
 	/* e0 */ X14(op_dec), &&op_dec_r14, &&getb, \
 	/* f0 */ X14(iwt), &&iwt14, &&iwt15
 
-	static const void * const	opcodes[1024] =
+	static FX_TABLE	opcodes[1024] S9X_NEAR =
 	{
 		// ALT0
 		TABLE(op_stw, op_ldw, op_plot, op_color, op_add, op_sub, op_and, op_mult, op_asr, op_jmp, op_fmult,

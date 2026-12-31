@@ -212,7 +212,7 @@ struct FxRegs_s
     uint8	bCycleMode;		// 1 = cycle budget (default), 0 = legacy
 };
 
-extern struct FxRegs_s	GSU;
+extern struct FxRegs_s	GSU S9X_NEAR;
 
 // GSU registers
 #define GSU_R0			0x000

@@ -30,7 +30,7 @@ struct SDMA
 #define TransferBytes	DMACount_Or_HDMAIndirectAddress
 #define IndirectAddress	DMACount_Or_HDMAIndirectAddress
 
-extern struct SDMA	DMA[8];
+extern struct SDMA	DMA[8] S9X_NEAR;
 
 bool8 S9xDoDMA (uint8);
 void S9xStartHDMA (void);

@@ -248,7 +248,7 @@ struct SPPU
 };
 
 extern uint16				SignExtend[2];
-extern struct SPPU			PPU;
+extern struct SPPU			PPU S9X_NEAR;
 extern struct InternalPPU	IPPU;
 #ifdef __PSP__
 struct SPPUPACK
@@ -283,7 +283,7 @@ typedef struct
 	uint8	_5A22;
 }	SnesModel;
 
-extern SnesModel	*Model;
+extern SnesModel	*Model S9X_NEAR;
 extern SnesModel	M1SNES;
 extern SnesModel	M2SNES;
 

@@ -428,9 +428,9 @@ void S9xClearPause(uint32);
 void S9xExit(void);
 void S9xMessage(int, int, const char *);
 
-extern struct SSettings			Settings;
-extern struct SCPUState			CPU;
-extern struct STimings			Timings;
+extern struct SSettings			Settings S9X_NEAR;
+extern struct SCPUState			CPU S9X_NEAR;
+extern struct STimings			Timings S9X_NEAR;
 extern struct SSNESGameFixes	SNESGameFixes;
 extern char						String[513];
 

@@ -48,7 +48,7 @@ uint32 S9xCatchUpEvents (uint32 value);
 			S9xCatchUpEvents(0); \
 	}
 
-extern uint8	OpenBus;
+extern uint8	OpenBus S9X_NEAR;
 
 static inline int32 memory_speed (uint32 address)
 {

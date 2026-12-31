@@ -14,7 +14,7 @@ endif
 INCDIR = $(SRC_DIR) $(SRC_DIR)/psp $(SRC_DIR)/psp/me $(SRC_DIR)/psp/openspc++ $(SRC_DIR)/psp/adhoc $(SRC_DIR)/danzeff
 
 CFLAGS = -march=allegrex -O2 -G0 -Wall -pipe -fcommon \
-	-fsingle-precision-constant -ffunction-sections -MMD -MP \
+	-fsingle-precision-constant -ffunction-sections -falign-functions=16 -MMD -MP \
 	-DFW3X -DPSP -D__PSP__ -DHAVE_STDINT_H -DHAVE_STRINGS_H -DIOAPI_NO_64 -DEMUNAME_VERSION="\"$(EMUNAME_VERSION)\""
 LDFLAGS = -fwhole-program
 
@@ -108,11 +108,36 @@ CFLAGS += -DNOKERNEL
 
 OBJS := $(addprefix $(OUT_DIR)/,$(OBJS))
 
+# These address the CPU and PPU state through $gp, see S9X_NEAR in port.h. Never
+# add a file with code that runs on the Media Engine (apu*, spc700, soundux, psp).
+GP_OBJECTS = cpu.o cpuexec.o cpuops.o dma.o fxemu.o fxinst.o gfx.o gfx_psp.o globals.o \
+	memmap.o ppu.o raster_psp.o sa1.o sa1cpu.o tile_psp.o
+$(addprefix $(OUT_DIR)/,$(GP_OBJECTS)): CXXFLAGS += -DS9X_USE_GP
+
 # Rules to make libraries
 
 
 PSPSDK = $(shell psp-config --pspsdk-path)
 include $(PSPSDK)/lib/build.mak
+
+# The most used functions come first, in an order that keeps those that run
+# together from evicting each other from the instruction cache. The SA-1 core has
+# functions with the same names as the main CPU core.
+FUNCTION_ORDER = $(SRC_DIR)/psp/function_order.txt
+LINKFILE = $(OUT_DIR)/linkfile.prx
+LDFLAGS := $(subst -T$(PSPSDK)/lib/linkfile.prx,-T$(LINKFILE),$(LDFLAGS))
+
+$(LINKFILE): $(FUNCTION_ORDER) makefile_multi
+	awk 'NR==FNR { sub(/\r$$/,""); if ($$1!="") order=order "    *(EXCLUDE_FILE(*sa1cpu.o) .text." $$1 ")\n"; next } \
+		/^ *\*\(\.text \.stub/ { printf "    . = ALIGN(64);\n%s", order } { print }' \
+		$(FUNCTION_ORDER) $(PSPSDK)/lib/linkfile.prx > $@
+
+# Not a normal prerequisite, as those are passed to the linker.
+$(TARGET).elf: | $(LINKFILE)
+$(OUT_DIR)/globals.o: $(FUNCTION_ORDER)
+
+# Compile everything again when the flags change
+$(OBJS): makefile_multi
 
 $(OUT_DIR)/%.o: $(SRC_DIR)/%.cpp
 	@mkdir -p $(dir $@)
