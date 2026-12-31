@@ -203,6 +203,7 @@ static int menu_screencalibrate(char *mode){
 
 	while (get_pad()) pgWaitV();
 
+	ge_queue_sync();
 	if (os9x_softrendering<2)	snes_image=(u16*)(0x44000000+512*272*2*2);
 	else snes_image=(u16*)(0x44000000+2*512*272*2+256*240*2+2*256*256*2);
 
@@ -3060,6 +3061,7 @@ static void menu_inputName(char *name) {
 			menu_basic(-2);
 
 			if (!os9x_menufx) {
+				ge_queue_sync();
 				sceGuStart(GU_DIRECT,list);
 
 				//set draw buffer

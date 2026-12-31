@@ -52,6 +52,7 @@
 #include "cheats.h"
 #include "tile_psp.h"
 #include "psp/prof.h"
+#include "psp/ge_queue.h"
 #include "mode7_psp.h"
 
 #define VRAM Memory.VRAM
@@ -73,8 +74,6 @@ int last_palette;
 int current_bitshift;
 int render_timestamp;
 
-//extern u16 __attribute__((aligned(16))) clut256[256*3];
-extern u16* clut256;
 u16* clut;
 u32 fixedcol16;
 u32 fixedcol;
@@ -281,8 +280,19 @@ static inline int pspSpriteTiles(int Size) {
 	return (rows<tiles ? rows : tiles)*(tiles+GPUPack.GFX.pCurrentClip->Count [4]);
 }
 
+// Loads a palette into a copy that belongs to this list, as the GE may still
+// have to read the palettes of earlier ones.
+static void pspLoadClut(const uint16 *colors) {
+	u16 *c=(u16*)ge_list_memory(256*2+16);
+	if (!c) return;
+	clut=(u16*)(((u32)c+15)&~15); //sceGuClutLoad needs 16 byte alignment
+	memcpy(clut,colors,256*2);
+	pspFilterClut(clut);
+	sceGuClutLoad(256/16,clut);
+}
+
 void initRendering(){
-	sceGuStart(GU_DIRECT,list);
+	ge_list_begin(render_timestamp);
 	//rendering options
 				
 	sceGuEnable(GU_DEPTH_TEST);
@@ -298,26 +308,11 @@ void initRendering(){
 	sceGuClutMode(GU_PSM_5551,0,255,0);	
 	
 	last_palette=0;  //start in non directcolour mode, coz first things to be rendered are s
-	clut = (u16*)NO_CPU_CACHE(&clut256[0]);
-	memcpy(clut,&IPPU.ScreenColors[0],256*2);		
-	pspFilterClut(clut);
-  sceGuClutLoad(256/16,clut);
-  
+	pspLoadClut(IPPU.ScreenColors);
 }
 
 void endRendering(){
-	sceGuFinish();
-	int prof = prof_enter(PROF_GE);
-	sceGuSync(0,0);
-	prof_leave(prof);
-}
-
-void waitRendering() {
-
-	/*sceGuFinish();
-	sceGuSync(0,0);
-	sceGuStart(GU_DIRECT,list);
-	*/
+	ge_list_end(0);
 }
 
 void pspDrawFASTOBJS (bool8 OnMain, uint8 D, uint8 drawmode)
@@ -354,7 +349,7 @@ void pspDrawFASTOBJS (bool8 OnMain, uint8 D, uint8 drawmode)
 	}
 
 
-  if (!(vertices[current_bitshift]=(struct Vertex*)sceGuGetMemory(num_vert*2* sizeof(struct Vertex)))){
+  if (!(vertices[current_bitshift]=(struct Vertex*)ge_list_memory(num_vert*2* sizeof(struct Vertex)))){
   	debug_log("not enough vertices!");
   	return;
   }
@@ -514,7 +509,7 @@ void pspDrawOBJS (bool8 OnMain, uint8 D, uint8 drawmode) {
 	}
 	
 	
-  if (!(vertices[current_bitshift]=(struct Vertex*)sceGuGetMemory(num_vert*2* sizeof(struct Vertex)))){
+  if (!(vertices[current_bitshift]=(struct Vertex*)ge_list_memory(num_vert*2* sizeof(struct Vertex)))){
   	debug_log("not enough vertices!");
   	return;
   }
@@ -666,16 +661,12 @@ void pspDrawBackgroundMosaic (uint32 BGMode, uint32 bg, uint8 Z1, uint8 Z2) {
   
   if (last_palette!=GPUPack.BG.DirectColourMode){  	 
 			//DirectColourMode has changed, so we have to reload palette
-			waitRendering();
 			last_palette=GPUPack.BG.DirectColourMode;
-			clut = (u16*)NO_CPU_CACHE(&clut256[0]);
-			memcpy(clut,GPUPack.GFX.ScreenColors,256*2);			
-	pspFilterClut(clut);
-  		sceGuClutLoad(256/16,clut);			
+			pspLoadClut(GPUPack.GFX.ScreenColors);
 	}
   //bg is 32x30 tile but needs more in case of clipping or scroll changing every line
 	int num_vert=(GPUPack.GFX.EndY-GPUPack.GFX.StartY+1)*(256/PPUPack.PPU.Mosaic+12);
-  if (!(_verticesCol=(struct VertexCol*)sceGuGetMemory(num_vert*2* sizeof(struct VertexCol)))){
+  if (!(_verticesCol=(struct VertexCol*)ge_list_memory(num_vert*2* sizeof(struct VertexCol)))){
   	debug_log("not enough vertices!");
   	return;
   }
@@ -846,17 +837,13 @@ void pspDrawBackgroundMode5 (uint32 /* BGMODE */, uint32 bg, uint8 Z1, uint8 Z2)
 
   if (last_palette!=GPUPack.BG.DirectColourMode){
 			//DirectColourMode has changed, so we have to reload palette
-			waitRendering();
 			last_palette=GPUPack.BG.DirectColourMode;
-			clut = (u16*)NO_CPU_CACHE(&clut256[0]);
-			memcpy(clut,GPUPack.GFX.ScreenColors,256*2);
-	pspFilterClut(clut);
-  		sceGuClutLoad(256/16,clut);
+			pspLoadClut(GPUPack.GFX.ScreenColors);
 	}
 
   //bg is 32x30 tile but needs more in case of clipping or scroll changing every line
 	int num_vert=(GPUPack.GFX.EndY-GPUPack.GFX.StartY+1)*TILES_PER_LINE*2;
-  if (!(vertices[current_bitshift]=(struct Vertex*)sceGuGetMemory(num_vert*2* sizeof(struct Vertex)))){
+  if (!(vertices[current_bitshift]=(struct Vertex*)ge_list_memory(num_vert*2* sizeof(struct Vertex)))){
   	debug_log("not enough vertices!");
   	return;
   }
@@ -1156,16 +1143,12 @@ pgPrintBG(0,10,0xffff,str);
   
   if (last_palette!=GPUPack.BG.DirectColourMode){  	 
 			//DirectColourMode has changed, so we have to reload palette
-			waitRendering();
 			last_palette=GPUPack.BG.DirectColourMode;
-			clut = (u16*)NO_CPU_CACHE(&clut256[0]);
-			memcpy(clut,GPUPack.GFX.ScreenColors,256*2);			
-	pspFilterClut(clut);
-  		sceGuClutLoad(256/16,clut);			
+			pspLoadClut(GPUPack.GFX.ScreenColors);
 	}
   //bg is 32x30 tile but needs more in case of clipping or scroll changing every line
 	int num_vert=(GPUPack.GFX.EndY-GPUPack.GFX.StartY+1)*TILES_PER_LINE;			
-  if (!(vertices[current_bitshift]=(struct Vertex*)sceGuGetMemory(num_vert*2* sizeof(struct Vertex)))){
+  if (!(vertices[current_bitshift]=(struct Vertex*)ge_list_memory(num_vert*2* sizeof(struct Vertex)))){
   	debug_log("not enough vertices!");
   	return;
   }
@@ -1406,6 +1389,7 @@ info(32,1,st);
 	
 	
 static void pspClearLines (int starty, int endy, int flags) {
+	if (!ge_list_reserve(0)) return;
 	sceGuScissor(0,starty,256,endy+1);
 	sceGuClear(flags);
 }
@@ -1416,6 +1400,7 @@ static void pspClearWindow (const struct ClipDataPSP *clip, int starty, int endy
 		pspClearLines(starty,endy,flags);
 		return;
 	}
+	if (!ge_list_reserve(0)) return;
 	for (int c=0;c<clip->Count [5];c++)
 		if (clip->Left [c][5]<clip->Right [c][5]) {
 			sceGuScissor(clip->Left [c][5],starty,clip->Right [c][5],endy+1);
@@ -1430,13 +1415,10 @@ static inline bool pspNothingVisible (const struct ClipDataPSP *clip, int layer)
 // All segments of the pass, and the lines they cover.
 static int band_starty,band_endy;
 
-// The GE list holds 4 MB; leave room for the biggest layer and the final blend.
-#define GE_LIST_LIMIT (3*1024*1024)
-
 // Points the renderer at the next run of lines on which the layer has the same
 // window. Restores the whole pass when there are no more.
 static bool pspNextLayerRun (int *segment, int sub, int layer) {
-	while (*segment<RasterSegmentCount && sceGuCheckList()<GE_LIST_LIMIT) {
+	while (*segment<RasterSegmentCount) {
 		int first=*segment;
 		struct ClipDataPSP *clip=&RasterClips [RasterSegments [first].Clip][sub];
 
@@ -1518,6 +1500,7 @@ static inline u32 pspColour32 (u16 col) {
 
 // Draws lines of the current 256x256 texture at the same position.
 static void pspCopyLines (int starty, int endy, int z) {
+	if (!ge_list_reserve(0)) return;
 	struct Vertex *v=(struct Vertex*)sceGuGetMemory(4*2*sizeof(struct Vertex));
 	for (int i=0;i<4;i++) {
 		v[i*2].u=v[i*2].x=i*64;        v[i*2].v=v[i*2].y=starty;       v[i*2].z=z;
@@ -1565,7 +1548,7 @@ static void pspBlendLines (const struct RasterSegment *seg, int starty, int endy
 	const int op=(add_sub_mode<=3) ? 2 : 0; //subtract or add
 	const u32 factor=(add_sub_mode==3 || add_sub_mode==6) ? 0xffffff : 0x7f7f7f;
 
-	if (pspNothingVisible(subclip,5)) return;
+	if (pspNothingVisible(subclip,5) || !ge_list_reserve(0)) return;
 
 	// Without a colour window, and with a blended backdrop, everything is
 	// blended. Otherwise the depth from the main screen says what is.
@@ -1785,7 +1768,7 @@ void pspS9xUpdateScreen (){
 
 // Forced blanking: GPUPack.GFX.StartY to EndY are black.
 void pspS9xBlankScreen () {
-	sceGuStart(GU_DIRECT,list);
+	ge_list_begin(render_timestamp);
 	sceGuDrawBufferList(GU_PSM_5551,(void*)FINAL_TARGET,256);
 	sceGuClearColor(0);
 	pspClearLines(GPUPack.GFX.StartY,GPUPack.GFX.EndY,GU_COLOR_BUFFER_BIT);
@@ -1810,17 +1793,13 @@ void pspDrawBackgroundOffset (uint32 BGMode, uint32 bg, uint8 Z1, uint8 Z2)
 
   if (last_palette!=GPUPack.BG.DirectColourMode){  	 
 			//DirectColourMode has changed, so we have to reload palette
-			//waitRendering();
 			last_palette=GPUPack.BG.DirectColourMode;
-			clut = (u16*)NO_CPU_CACHE(&clut256[0]);
-			memcpy(clut,GPUPack.GFX.ScreenColors,256*2);			
-	pspFilterClut(clut);
-  		sceGuClutLoad(256/16,clut);			
+			pspLoadClut(GPUPack.GFX.ScreenColors);
 	}
   
   //bg is 32x30 tile but needs more in case of clipping or scroll changing every line
 	int num_vert=(GPUPack.GFX.EndY-GPUPack.GFX.StartY+1)*TILES_PER_LINE;			
-  if (!(vertices[current_bitshift]=(struct Vertex*)sceGuGetMemory(num_vert*2* sizeof(struct Vertex)))){
+  if (!(vertices[current_bitshift]=(struct Vertex*)ge_list_memory(num_vert*2* sizeof(struct Vertex)))){
   	debug_log("not enough vertices!");
   	return;
   }
@@ -2152,8 +2131,9 @@ void pspDrawBackgroundOffset (uint32 BGMode, uint32 bg, uint8 Z1, uint8 Z2)
 
 // BG1 and BG2 normally share one converted buffer. They only differ when the
 // mosaic is enabled for one of them, and the GE may still be reading the first.
-static uint8 __attribute__((aligned(64))) m7_buffer [2][M7_BUF_WIDTH * SNES_HEIGHT_EXTENDED];
-static int m7_buffer_timestamp [2] = { -1, -1 };
+// It may also still be drawing the previous frame, but never the one before.
+static uint8 __attribute__((aligned(64))) m7_buffers [2][2][M7_BUF_WIDTH * SNES_HEIGHT_EXTENDED];
+static int m7_timestamps [2][2] = { { -1, -1 }, { -1, -1 } };
 
 // Loads a CLUT made from colors[i & 127] for the entries whose index matches
 // (i & mask) == value; the rest, and colour 0, are transparent.
@@ -2161,7 +2141,9 @@ static void pspLoadMode7Clut (const uint16 *colors, int index_mask, int mask, in
 {
 	// 16-byte aligned, uncached, and private to this draw: the GE is already
 	// running the list, so the shared CLUT must not be rewritten under it.
-	u16 *c = (u16*)(((u32)sceGuGetMemory(256*2+16)+15)&~15);
+	u16 *c = (u16*)ge_list_memory(256*2+16);
+	if (!c) return;
+	c = (u16*)(((u32)c+15)&~15);
 
 	for (int i=0;i<256;i++) {
 		int index=i&index_mask;
@@ -2181,7 +2163,8 @@ static void pspDrawMode7Sprites (int bg, int z)
 	int clips=count ? count : 1;
 	const int SLICE_SIZE=64; //fits the GE texture cache
 
-	struct Vertex *v=(struct Vertex*)sceGuGetMemory(clips*(256/SLICE_SIZE+1)*2*sizeof(struct Vertex));
+	struct Vertex *v=(struct Vertex*)ge_list_memory(clips*(256/SLICE_SIZE+1)*2*sizeof(struct Vertex));
+	if (!v) return;
 	struct Vertex *p=v;
 
 	for (int c=0;c<clips;c++) {
@@ -2218,14 +2201,16 @@ static void pspDrawMode7 (bool8 sub, int bg, uint8 D)
 	// render_timestamp changes on every pspS9xUpdateScreen, and nothing above
 	// can change within one, so the sub and main passes share the conversion.
 	int n=(bg==1 && !PPUPack.PPU.BGMosaic [0] != !PPUPack.PPU.BGMosaic [1] && PPUPack.PPU.Mosaic > 1) ? 1 : 0;
-	if (m7_buffer_timestamp [n]!=render_timestamp) {
-		m7_buffer_timestamp [n]=render_timestamp;
-		m7_convert (m7_buffer [n], VRAM, LineMatrixData, &params);
-		sceKernelDcacheWritebackRange (m7_buffer [n]+params.StartY*M7_BUF_WIDTH,
+	uint8 *m7_buffer=m7_buffers [ge_frame&1][n];
+	int *timestamp=&m7_timestamps [ge_frame&1][n];
+	if (*timestamp!=render_timestamp) {
+		*timestamp=render_timestamp;
+		m7_convert (m7_buffer, VRAM, LineMatrixData, &params);
+		sceKernelDcacheWritebackRange (m7_buffer+params.StartY*M7_BUF_WIDTH,
 			(params.EndY-params.StartY+1)*M7_BUF_WIDTH);
 	}
 
-	sceGuTexImage(0,256,256,M7_BUF_WIDTH,m7_buffer [n]);
+	sceGuTexImage(0,256,256,M7_BUF_WIDTH,m7_buffer);
 	sceGuTexFlush();
 
 	// Depths as in the software renderer; sprites are at 4, 8, 12 and 16.

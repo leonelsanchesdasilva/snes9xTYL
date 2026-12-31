@@ -47,6 +47,7 @@
 #include "display.h"
 #include "gfx.h"
 #include "tile_psp.h"
+#include "psp/ge_queue.h"
 
 #define VRAM Memory.VRAM
 
@@ -59,7 +60,10 @@ extern int render_timestamp;
 tile_cache_t tile_cache_data[3][TILE_CACHE_SIZE];
 tile_cache_t *tile_cache_ptr[3][TILE_HASH_SIZE];
 //u32 tile_cached_line[3][TILE_HASH_SIZE];
+// Tiles are reused in the order they were freed, so that the GE is normally
+// done with them. "used" stays valid while a tile is free.
 tile_cache_t *tile_cache_first_free[3];
+static tile_cache_t *tile_cache_last_free[3];
 u32 tile_cached[3];
 u32 tile_cache_reset;
 u8 *tile_texture[3];  
@@ -83,6 +87,14 @@ void tile_askforreset() {
 	tile_cache_reset=1;
 }
 
+// add a list of tiles to the end of the free ones
+static inline void tile_free(int cache_num,tile_cache_t *first,tile_cache_t *last) {
+	last->next=NULL;
+	if (tile_cache_first_free[cache_num]) tile_cache_last_free[cache_num]->next=first;
+	else tile_cache_first_free[cache_num]=first;
+	tile_cache_last_free[cache_num]=last;
+}
+
 // free all the tiles of a hash entry
 static inline void tile_free_key(int cache_num,u32 key) {
 	tile_cache_t *first=tile_cache_ptr[cache_num][key];
@@ -94,8 +106,7 @@ static inline void tile_free_key(int cache_num,u32 key) {
 		last=last->next;
 		tile_cached[cache_num]--;
 	}
-	last->next=tile_cache_first_free[cache_num];
-	tile_cache_first_free[cache_num]=first;
+	tile_free(cache_num,first,last);
 	tile_cache_ptr[cache_num][key]=NULL;
 }
 
@@ -146,6 +157,8 @@ INLINE tile_cache_t *tile_insert_cache(int cache_num,u32 key){
 	//tile_cached_line[cache_num][key]++;
 	//update first free
 	tile_cache_first_free[cache_num]=tile_cache_first_free[cache_num]->next;	
+	//the GE may still have to draw what was in its place
+	if (q->used-ge_done_pass>0) ge_queue_wait_pass(q->used);
 	//update new cached tile data
 	q->next=NULL;
 	q->key=key;
@@ -184,13 +197,11 @@ pgPrintAllBG(34,32,31<<5,str);*/
 //				tile_cached_line[cache_num][i]--;
 				if (!prev_p) {//free tile in first pos				
 					tile_cache_ptr[cache_num][i]=p->next;				
-					p->next=tile_cache_first_free[cache_num];
-					tile_cache_first_free[cache_num]=p;
+					tile_free(cache_num,p,p);
 					p=tile_cache_ptr[cache_num][i];					
 				}else{//free tile at n-th pos
 					prev_p->next=p->next;
-					p->next=tile_cache_first_free[cache_num];
-					tile_cache_first_free[cache_num]=p;
+					tile_free(cache_num,p,p);
 					p=prev_p->next;					
 				}
 			} else {
@@ -218,6 +229,7 @@ void tile_reset_cache(){
 		}		
 		tile_cache_data[num][i].next=NULL;
 		tile_cache_first_free[num]=&tile_cache_data[num][0];
+		tile_cache_last_free[num]=&tile_cache_data[num][i];
 				
 		tile_cached[num]=0;
 		
@@ -241,6 +253,7 @@ void tile_init_cache(){
 		tile_cache_data[num][i].text_idx=i;
 		tile_cache_data[num][i].next=NULL;
 		tile_cache_first_free[num]=&tile_cache_data[num][0];
+		tile_cache_last_free[num]=&tile_cache_data[num][i];
 		
 		tile_cached[num]=0;
 		for (i=0;i<TILE_HASH_SIZE;i++) tile_cache_ptr[num][i]=NULL;		

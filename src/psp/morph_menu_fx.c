@@ -3,6 +3,7 @@
 #include <pspge.h>
 #include <pspgu.h>
 #include <pspgum.h>
+#include "ge_queue.h"
 
 
 
@@ -78,6 +79,7 @@ void fx_init() {
 	sceKernelDcacheWritebackAll();
 	
 	// setup GU
+	ge_queue_sync();
 	sceGuStart(GU_DIRECT,list);
 	sceGuDrawBuffer(GU_PSM_5551,(void*)0,512);
 	sceGuDispBuffer(480,272,(void*)FRAMESIZE,512);
@@ -129,6 +131,7 @@ void fx_main(void *drawbuffer) {
 			
 	ScePspFVector3 lpos0 = { 1, 0, 1 };
 	
+		ge_queue_sync();
 		sceGuStart(GU_DIRECT,list);
 		
 		

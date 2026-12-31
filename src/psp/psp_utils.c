@@ -752,6 +752,7 @@ static void getsysparam(){
 ////////////////////////////////////////////////////////////////////////////////////////
 int os9x_savesnap() {
 	u16 *snes_image;
+	ge_queue_sync();
 	if (os9x_softrendering<2)	snes_image=(u16*)(0x44000000+512*272*2*2);
 	else snes_image=(u16*)(0x44000000+2*512*272*2+256*240*2+2*256*256*2);
 

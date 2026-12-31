@@ -1892,6 +1892,7 @@ static void resync_var(){
 //
 ////////////////////////////////////////////////////////////////////////////////////////
 static void before_pause(){
+	ge_queue_sync();
 	//os9x_paused=1;
 	os9x_paused=*os9x_paused_ptr=1;
 //#ifndef ME_SOUND
@@ -2081,23 +2082,23 @@ bool8 S9xDeinitUpdate (int Width, int Height) {
 		switch (os9x_render) {
 			case 0:
   						//could be faster since no stretch, use copyimage
-  						guDrawBuffer((u16*)(0x44000000+512*272*2*2+256*240*2+2*256*256*2),256,os9x_snesheight,256,256,os9x_snesheight);
+  						guDrawFrame((u16*)(0x44000000+512*272*2*2+256*240*2+2*256*256*2),256,os9x_snesheight,256,256,os9x_snesheight);
   						break;
 			case 1:
-							guDrawBuffer((u16*)(0x44000000+512*272*2*2+256*240*2+2*256*256*2),256,os9x_snesheight,256,256*272/os9x_snesheight,272);
+							guDrawFrame((u16*)(0x44000000+512*272*2*2+256*240*2+2*256*256*2),256,os9x_snesheight,256,256*272/os9x_snesheight,272);
 				break;
 			case 2:
-							guDrawBuffer((u16*)(0x44000000+512*272*2*2+256*240*2+2*256*256*2),256,os9x_snesheight,256,272*4/3,272);
+							guDrawFrame((u16*)(0x44000000+512*272*2*2+256*240*2+2*256*256*2),256,os9x_snesheight,256,272*4/3,272);
 							//pgBitBltFull((unsigned long*)(0x44000000+512*272*2*2+256*240*2+2*256*256*2),os9x_snesheight,0,272);
 				break;
 			case 3:
-							guDrawBuffer((u16*)(0x44000000+512*272*2*2+256*240*2+2*256*256*2),256,os9x_snesheight,256,320*272/os9x_snesheight,272);
+							guDrawFrame((u16*)(0x44000000+512*272*2*2+256*240*2+2*256*256*2),256,os9x_snesheight,256,320*272/os9x_snesheight,272);
 				break;
 			case 4:
-							guDrawBuffer((u16*)(0x44000000+512*272*2*2+256*240*2+2*256*256*2),256,os9x_snesheight,256,480,272);
+							guDrawFrame((u16*)(0x44000000+512*272*2*2+256*240*2+2*256*256*2),256,os9x_snesheight,256,480,272);
 				break;
 			case 5:
-							guDrawBuffer((u16*)(0x44000000+512*272*2*2+256*240*2+2*256*256*2),256,os9x_snesheight-16,256,480,272);
+							guDrawFrame((u16*)(0x44000000+512*272*2*2+256*240*2+2*256*256*2),256,os9x_snesheight-16,256,480,272);
 				break;
 		}
   } else {
@@ -2106,17 +2107,17 @@ bool8 S9xDeinitUpdate (int Width, int Height) {
 		int sw_stride = (int)GFX.RealPPL;
 		switch (os9x_render) {
 			case 0:
-				guDrawBuffer(GFX.Screen, sw_w, sw_h, sw_stride, 256, sw_h);
+				guDrawFrame(GFX.Screen, sw_w, sw_h, sw_stride, 256, sw_h);
 				break;
-			case 1:	guDrawBuffer(GFX.Screen, sw_w, sw_h, sw_stride, 256*272/sw_h, 272);
+			case 1:	guDrawFrame(GFX.Screen, sw_w, sw_h, sw_stride, 256*272/sw_h, 272);
 				break;
-			case 2:	guDrawBuffer(GFX.Screen, sw_w, sw_h, sw_stride, 272*4/3, 272);
+			case 2:	guDrawFrame(GFX.Screen, sw_w, sw_h, sw_stride, 272*4/3, 272);
 				break;
-			case 3:	guDrawBuffer(GFX.Screen, sw_w, sw_h, sw_stride, 320*272/sw_h, 272);
+			case 3:	guDrawFrame(GFX.Screen, sw_w, sw_h, sw_stride, 320*272/sw_h, 272);
 				break;
-			case 4:	guDrawBuffer(GFX.Screen, sw_w, sw_h, sw_stride, 480, 272);
+			case 4:	guDrawFrame(GFX.Screen, sw_w, sw_h, sw_stride, 480, 272);
 				break;
-			case 5:	guDrawBuffer(GFX.Screen, sw_w, sw_h, sw_stride, 480, 272);
+			case 5:	guDrawFrame(GFX.Screen, sw_w, sw_h, sw_stride, 480, 272);
 				break;
 		}
 	}
@@ -2131,7 +2132,9 @@ bool8 S9xDeinitUpdate (int Width, int Height) {
 		s_iFrameReal++;
 		sceKernelLibcGettimeofday(&fps_now, 0);
 		unsigned long long fps_diff = (unsigned long long)(fps_now.tv_sec - s_tvStart.tv_sec) * 1000000ULL + fps_now.tv_usec - s_tvStart.tv_usec;
+		bool redraw = !guOverlayValid();
 		if (fps_diff >= 1000000ULL && s_iFrame > 0) {
+			redraw = true;
 			// Averages over the whole window, in ms per emulated frame.
 			static const char names[PROF_COUNT + 1] = "CXDGSAVO";
 			unsigned int frames = s_iFrame;
@@ -2156,13 +2159,16 @@ bool8 S9xDeinitUpdate (int Width, int Height) {
 			s_iFrame = 0;
 			s_iFrameReal = 0;
 		}
-		char fps_buf[16];
-		snprintf(fps_buf, sizeof(fps_buf), "%3dFPS", fps_emu);
-		pgPrintAllBG(CMAX_X - 7, 0, 0xffff, fps_buf);
-		snprintf(fps_buf, sizeof(fps_buf), "%3dfps", fps_ren);
-		pgPrintAllBG(CMAX_X - 7, 1, 0xffff, fps_buf);
-		for (int l = 0; l < PROF_COUNT + 3; l++)
-			pgPrintAllBG(CMAX_X - 7, 2 + l, 0xffff, lines[l]);
+		if (redraw) {
+			// The text is a texture that every frame is drawn with.
+			char fps_buf[16];
+			snprintf(fps_buf, sizeof(fps_buf), "%3dFPS", fps_emu);
+			guSetOverlayLine(0, fps_buf);
+			snprintf(fps_buf, sizeof(fps_buf), "%3dfps", fps_ren);
+			guSetOverlayLine(1, fps_buf);
+			for (int l = 0; l < PROF_COUNT + 3; l++)
+				guSetOverlayLine(2 + l, lines[l]);
+		}
 		prof_leave(prof);
 	}
 
@@ -2279,6 +2285,7 @@ bool8 S9xOpenSnapshotFile (const char *fname, bool8 read_only, STREAM *file) {
 	} else { //writing savestate
 		int x,y;
 		u16 *snes_image;
+		ge_queue_sync();
 		if (os9x_softrendering<2)	snes_image=(u16*)(0x44000000+512*272*2*2);
 		else snes_image=(u16*)(0x44000000+2*512*272*2+256*240*2+2*256*256*2);
 		for (y=0;y<os9x_snesheight/2;y++)
@@ -2976,6 +2983,7 @@ static int scroll_message_input(char *name,int limit) {
 			while (name[name_pos]) name_pos++;
 			while (!exit_osk) {
 
+				ge_queue_sync();
 				sceGuStart(GU_DIRECT,list);
 				sceGuEnable(GU_TEXTURE_2D);
 				sceGuTexFilter(GU_NEAREST,GU_NEAREST);
@@ -3090,6 +3098,7 @@ static int scroll_message_input(char *name,int limit) {
 		}
 		while(!done) {
 
+			ge_queue_sync();
 			sceGuStart(GU_DIRECT,list);
 			sceGuEnable(GU_SCISSOR_TEST);
 			sceGuEnable(GU_TEXTURE_2D);
@@ -3326,6 +3335,7 @@ int scroll_message(char **msg_lines, int lines, int start_pos, int intro_message
 			}
 
 			oldpos=pos;
+			ge_queue_sync();
 			sceGuStart(GU_DIRECT,list);
 
 			sceGuEnable(GU_TEXTURE_2D);

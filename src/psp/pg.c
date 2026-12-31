@@ -7,6 +7,7 @@
 #include "font.c"
 #include "fontNaga12.c"
 #include "imageio.h"
+#include "ge_queue.h"
 #include <math.h>
 
 #define ANTIALIAS_FACTOR 18
@@ -212,8 +213,12 @@ void pgWaitV() {
 }
 
 
+static char *pg_texture;	//if set, characters go there
+
 char *pgGetVramAddr(unsigned long x,unsigned long y)
 {
+	if (pg_texture) return pg_texture+x*PIXELSIZE*2+y*LINESIZE*2;
+	ge_queue_sync();
 	return pg_vramtop+pg_drawframe*FRAMESIZE+x*PIXELSIZE*2+y*LINESIZE*2+0x40000000;
 }
 
@@ -321,6 +326,18 @@ void pgPrintAllBG(unsigned long x,unsigned long y,unsigned long color,const char
 			y++;
 		}
 	}
+}
+
+
+// Same as pgPrintAllBG, but to a texture with LINESIZE pixels per line.
+void pgPrintTexture(char *texture,unsigned long x,unsigned long y,unsigned long color,const char *str)
+{
+	pg_texture=texture;
+	for (;*str;str++,x++) {
+		pgPutChar_shadow(x*8+1,y*8+1,*str,1,1,1);
+		pgPutChar(x*8,y*8,color,0,*str,1,1,1);
+	}
+	pg_texture=NULL;
 }
 
 
@@ -1043,6 +1060,7 @@ void pgFillAllvram(unsigned long color)
 	u32 *vptr0;		//pointer to vram
 	unsigned long i;
 
+	ge_queue_sync();
 	vptr0=(u32*)((u8*)pg_vramtop+0x40000000);
 	for (i=0; i<2*FRAMESIZE/2; i++) {
 		*vptr0++=color;		
@@ -1051,6 +1069,7 @@ void pgFillAllvram(unsigned long color)
 
 void pgScreenFrame(long mode,long frame)
 {	
+	ge_queue_sync();
 	pg_screenmode=mode;
 	frame=(frame?1:0);
 	pg_showframe=frame;
@@ -1072,6 +1091,7 @@ void pgScreenFrame(long mode,long frame)
 
 void pgScreenFlip()
 {
+	ge_queue_sync();
 	pg_showframe=pg_drawframe;
 	pg_drawframe++;
 	pg_drawframe&=1;	

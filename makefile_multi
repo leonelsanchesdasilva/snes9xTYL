@@ -62,7 +62,7 @@ PSP_OBJECTS += apu/apu.o apu/bapu/dsp/sdsp.o apu/bapu/smp/smp.o apu/bapu/smp/smp
 endif
 	#sound_mips.o snaporig.o 
 
-PLATFORMOBJ = psp/blitter.o psp/config.o psp/decrypt.o psp/filer.o \
+PLATFORMOBJ = psp/blitter.o psp/config.o psp/decrypt.o psp/filer.o psp/ge_queue.o \
 	psp/imageio.o psp/img_jpeg.o psp/math.o psp/menu.o psp/menu_fx.o \
 	psp/me/mem64.o psp/psp.o psp/psp_port_stubs.o psp/psp_ui.o psp/psplib.o psp/pg.o psp/psp_msg.o
 
