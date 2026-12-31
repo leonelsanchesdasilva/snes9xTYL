@@ -41,10 +41,10 @@ jobs=${JOBS:-$(( ($(nproc) + 1) / 2 ))}
 mkdir -p "$B/runs"
 rm -f "$B"/runs/*
 
-# measured frames: name, first, last, seed of the input. The search doesn't see
-# the last one, so that shows whether a result also holds for other frames.
-windows="early:500:600:1 late:800:900:1 check:930:1010:2"
-traced="early late"
+# measured frames: name, first, last, seed of the input (0: none), and the search
+# sees one in how many. It sees none of the last one, so that shows whether a
+# result also holds for other frames.
+windows="intro:340:400:0:20 early:500:600:1:30 late:800:900:1:30 demo:1900:1960:0:30 check:930:1010:2:0"
 
 die() { echo "$1"; exit 1; }
 
@@ -96,14 +96,14 @@ link()
 # simulate <build> <0|1: write traces>: all games and windows, several at a time
 simulate()
 {
-	local i window name first last seed run options
+	local i window name first last seed every run options
 	for i in "${!games[@]}"; do
 		for window in $windows; do
-			IFS=: read -r name first last seed <<< "$window"
+			IFS=: read -r name first last seed every <<< "$window"
 			run=$B/runs/$1.$i.$name
 			options=()
-			if [ "$2" = 1 ] && [[ " $traced " == *" $name "* ]]; then
-				options=(--trace "$B/runs/$i.$name.trace" --every 30)
+			if [ "$2" = 1 ] && [ "$every" != 0 ]; then
+				options=(--trace "$B/runs/$i.$name.trace" --every "$every")
 			fi
 			while [ "$(jobs -rp | wc -l)" -ge "$jobs" ]; do wait -n || true; done
 			{ "$B/sim" "${options[@]}" "$B/$1.elf" "${games[$i]}" "$last" "$seed" "$first" > "$run.out" 2> "$run.err" \

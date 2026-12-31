@@ -39,7 +39,9 @@ with Super Mario World and Yoshi's Island.
    the sizes and addresses of its functions, and the core of the other build,
    linked with `harness.cpp` instead of `psp.cpp`.
 2. `sim.cpp` runs the second one and records which code runs, in frames 500 to 600
-   and 800 to 900. The input is random, but always the same.
+   and 800 to 900. The input is random, but always the same. It does the same
+   without input in frames 340 to 400 (`intro`) and 1900 to 1960 (`demo`): the
+   lens effect of Super Mario World and the stork of Yoshi's Island are there.
 3. `order.cpp` replays that through a model of the cache and moves functions
    around as long as it helps. The search is random: results differ a little
    between runs.

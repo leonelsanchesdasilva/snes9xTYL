@@ -2,7 +2,8 @@
 // frames to measure. Prints hashes of the machine state and the drawn picture, to
 // compare builds.
 //
-// arguments: game, number of frames, seed of the input, first frame to measure
+// arguments: game, number of frames, seed of the input (0: none), first frame to
+// measure
 
 #include <string>
 #include "snes9x.h"
@@ -165,10 +166,11 @@ static void initInput (void)
 		S9xMapButton(i, S9xGetCommandT((std::string("Joypad1 ") + buttons[i]).c_str()), false);
 }
 
-// Presses Start for 20 of every 160 frames, random buttons in the others
-static void updateInput (int frame, unsigned int &random)
+// Presses Start for 20 of every 160 frames, random buttons in the others. Without
+// a seed, it presses nothing, so that intros and demos run.
+static void updateInput (int frame, int seed, unsigned int &random)
 {
-	if (frame % 20)
+	if (!seed || frame % 20)
 		return;
 	random = random * 1103515245 + 12345;
 	for (int i = 0; i < BUTTON_COUNT; i++)
@@ -180,8 +182,8 @@ int main (int argc, char **argv)
 	if (argc < 5)
 		return 1;
 
-	int				frames = atoi(argv[2]), first = atoi(argv[4]);
-	unsigned int	random = atoi(argv[3]) * 7919 + 13;
+	int				frames = atoi(argv[2]), seed = atoi(argv[3]), first = atoi(argv[4]);
+	unsigned int	random = seed * 7919 + 13;
 
 	initSettings();
 	Memory.Init();
@@ -197,7 +199,7 @@ int main (int argc, char **argv)
 
 	for (int frame = 0; frame < frames; frame++)
 	{
-		updateInput(frame, random);
+		updateInput(frame, seed, random);
 
 		if (frame == first)
 			sim_mark(MARK_RESET);
