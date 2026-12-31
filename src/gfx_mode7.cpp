@@ -31,7 +31,7 @@
     int startx, endx; \
     uint32 Left = 0; \
     uint32 Right = 256; \
-    uint32 ClipCount = GPUPack.GFX.pCurrentClip->Count [bg]; \
+    uint32 ClipCount = GPUPack.GFX.pCurrentClip->Count; \
 \
     if (!ClipCount) \
 	ClipCount = 1; \
@@ -64,10 +64,10 @@
 \
 	for (uint32 clip = 0; clip < ClipCount; clip++) \
 	{ \
-	    if (GPUPack.GFX.pCurrentClip->Count [bg]) \
+	    if (GPUPack.GFX.pCurrentClip->Count) \
 	    { \
-		Left = GPUPack.GFX.pCurrentClip->Left [clip][bg]; \
-		Right = GPUPack.GFX.pCurrentClip->Right [clip][bg]; \
+		Left = GPUPack.GFX.pCurrentClip->Left [clip]; \
+		Right = GPUPack.GFX.pCurrentClip->Right [clip]; \
 		if (Right <= Left) \
 		    continue; \
 	    } \
@@ -249,7 +249,7 @@
     int startx, endx; \
     uint32 Left = 0; \
     uint32 Right = 256; \
-    uint32 ClipCount = GPUPack.GFX.pCurrentClip->Count [bg]; \
+    uint32 ClipCount = GPUPack.GFX.pCurrentClip->Count; \
 \
     if (!ClipCount) \
 	ClipCount = 1; \
@@ -282,10 +282,10 @@
 \
 	for (uint32 clip = 0; clip < ClipCount; clip++) \
 	{ \
-	    if (GPUPack.GFX.pCurrentClip->Count [bg]) \
+	    if (GPUPack.GFX.pCurrentClip->Count) \
 	    { \
-		Left = GPUPack.GFX.pCurrentClip->Left [clip][bg]; \
-		Right = GPUPack.GFX.pCurrentClip->Right [clip][bg]; \
+		Left = GPUPack.GFX.pCurrentClip->Left [clip]; \
+		Right = GPUPack.GFX.pCurrentClip->Right [clip]; \
 		if (Right <= Left) \
 		    continue; \
 	    } \

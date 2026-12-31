@@ -13,6 +13,17 @@
 #ifndef _RASTER_PSP_H_
 #define _RASTER_PSP_H_
 
+// The windows of a line. They split it into regions, each layer (BG1-4, sprites
+// and the colour window) is visible in some of them. Only edges that a layer
+// uses are kept, so what looks the same is the same.
+struct RasterClip
+{
+	uint16	Edges[6];				// Region r is from Edges[r] to Edges[r + 1]
+	uint8	Visible[2][6];			// main and sub screen: bit r for region r
+	uint8	Regions;
+	uint8	Pad;
+};
+
 struct RasterSegment
 {
 	int		StartY, EndY;			// inclusive
@@ -22,7 +33,7 @@ struct RasterSegment
 };
 
 extern struct RasterSegment	RasterSegments[];
-extern struct ClipDataPSP	RasterClips[][2];
+extern struct RasterClip		RasterClips[];
 extern int					RasterSegmentCount;
 
 // Closes the segment that ends at the last rendered line, using the current
@@ -55,5 +66,22 @@ int S9xRasterClipRun (int from, int sub, int layer);
 
 // Whether two segments have the same clip for a layer.
 bool8 S9xRasterSameClip (int a, int b, int sub, int layer);
+
+// The clip of a layer in the form that the renderer uses.
+void S9xRasterGetClip (int seg, int sub, int layer, struct ClipDataPSP *clip);
+
+static inline bool8 S9xRasterNothingVisible (int seg, int sub, int layer)
+{
+	return (RasterClips[RasterSegments[seg].Clip].Visible[sub][layer] == 0);
+}
+
+static inline bool8 S9xRasterAllVisible (int seg, int sub, int layer)
+{
+	const struct RasterClip	*clip = &RasterClips[RasterSegments[seg].Clip];
+	return (clip->Visible[sub][layer] == (1 << clip->Regions) - 1);
+}
+
+// Fills in the clip for the current registers. In clip.cpp.
+void S9xComputeRasterClip (struct RasterClip *clip);
 
 #endif

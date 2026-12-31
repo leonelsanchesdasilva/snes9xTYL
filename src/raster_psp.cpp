@@ -11,14 +11,18 @@
 // $212C, $212D: layer enables. $2130, $2131: colour math.
 #define RASTER_FLUSH_MASK	(RASTER_BIT(0x212c) | RASTER_BIT(0x212d) | RASTER_BIT(0x2130) | RASTER_BIT(0x2131))
 
+// $2126-$2129: window positions
+#define RASTER_WINDOW_MASK	(RASTER_BIT(0x2126) | RASTER_BIT(0x2127) | RASTER_BIT(0x2128) | RASTER_BIT(0x2129))
+
 struct RasterSegment	RasterSegments[SNES_HEIGHT_EXTENDED + 1];
-struct ClipDataPSP		RasterClips[SNES_HEIGHT_EXTENDED + 1][2];
+struct RasterClip		RasterClips[SNES_HEIGHT_EXTENDED + 1];
 int						RasterSegmentCount;
 uint32					RasterQueueMask;
 bool8					RasterApplying;
 
 static int		SegmentStart;
 static int		ClipCount;
+static struct RasterClip	CurrentClip;
 static uint8	Queue[RASTER_LAST - RASTER_FIRST + 1];
 static uint8	QueueRed, QueueGreen, QueueBlue;
 
@@ -40,16 +44,16 @@ void S9xRasterSplit (void)
 
 	if (PPU.RecomputeClipWindows)
 	{
-		S9xComputeClipWindows();
+		S9xComputeRasterClip(&CurrentClip);
 		PPU.RecomputeClipWindows = FALSE;
 	}
 
 	uint16	fixed = BUILD_PIXEL(IPPU.XB[PPU.FixedColourRed], IPPU.XB[PPU.FixedColourGreen], IPPU.XB[PPU.FixedColourBlue]);
 	uint16	backdrop = IPPU.ScreenColors[0];
 
-	// ClipPSP has no unset entries, so it can be compared as a block.
-	if (ClipCount == 0 || memcmp(RasterClips[ClipCount - 1], IPPU.ClipPSP, sizeof(IPPU.ClipPSP)) != 0)
-		memcpy(RasterClips[ClipCount++], IPPU.ClipPSP, sizeof(IPPU.ClipPSP));
+	// It has no unset entries or padding, so it can be compared as a block.
+	if (ClipCount == 0 || memcmp(&RasterClips[ClipCount - 1], &CurrentClip, sizeof(CurrentClip)) != 0)
+		RasterClips[ClipCount++] = CurrentClip;
 
 	struct RasterSegment	*s = &RasterSegments[RasterSegmentCount];
 
@@ -68,17 +72,65 @@ void S9xRasterSplit (void)
 	SegmentStart = end + 1;
 }
 
+void S9xRasterGetClip (int seg, int sub, int layer, struct ClipDataPSP *clip)
+{
+	const struct RasterClip	*c = &RasterClips[RasterSegments[seg].Clip];
+	const uint32			visible = c->Visible[sub][layer];
+	int						count = 0;
+
+	if (visible == 0)
+	{
+		clip->Left[0] = 1;
+		clip->Right[0] = 0;
+		count = 1;
+	}
+	else
+	if (visible != (1u << c->Regions) - 1)
+	{
+		for (int r = 0; r < c->Regions; r++)
+		{
+			if (!(visible & (1 << r)))
+				continue;
+			clip->Left[count] = c->Edges[r];
+			while (visible & (2 << r))
+				r++;
+			clip->Right[count++] = c->Edges[r + 1];
+		}
+	}
+
+	clip->Count = count;
+}
+
 bool8 S9xRasterSameClip (int seg_a, int seg_b, int sub, int layer)
 {
-	const struct ClipDataPSP	*a = &RasterClips[RasterSegments[seg_a].Clip][sub];
-	const struct ClipDataPSP	*b = &RasterClips[RasterSegments[seg_b].Clip][sub];
+	const struct RasterClip	*a = &RasterClips[RasterSegments[seg_a].Clip];
+	const struct RasterClip	*b = &RasterClips[RasterSegments[seg_b].Clip];
 
 	if (a == b)
 		return (TRUE);
-	if (a->Count[layer] != b->Count[layer])
+
+	const uint32	visible = a->Visible[sub][layer];
+
+	if (a->Regions == b->Regions && visible == b->Visible[sub][layer])
+	{
+		// The edges between a visible and a hidden region
+		uint32	used = (visible ^ (visible >> 1)) & ((1 << (a->Regions - 1)) - 1);
+
+		for (int r = 1; used; r++, used >>= 1)
+			if ((used & 1) && a->Edges[r] != b->Edges[r])
+				return (FALSE);
+		return (TRUE);
+	}
+
+	struct ClipDataPSP	clip_a, clip_b;
+
+	S9xRasterGetClip(seg_a, sub, layer, &clip_a);
+	S9xRasterGetClip(seg_b, sub, layer, &clip_b);
+
+	if (clip_a.Count != clip_b.Count)
 		return (FALSE);
-	for (int c = 0; c < a->Count[layer]; c++)
-		if (a->Left[c][layer] != b->Left[c][layer] || a->Right[c][layer] != b->Right[c][layer])
+	for (int c = 0; c < clip_a.Count; c++)
+		if (clip_a.Left[c] != clip_b.Left[c] || clip_a.Right[c] != clip_b.Right[c])
 			return (FALSE);
 	return (TRUE);
 }
@@ -126,9 +178,12 @@ void S9xRasterCommitQueue (void)
 
 	RasterQueueMask = 0;
 
-	for (int a = RASTER_FIRST; a < 0x2132; a++)
-		if ((mask & RASTER_BIT(a)) && Queue[a - RASTER_FIRST] != Memory.FillRAM[a])
-			changed |= RASTER_BIT(a);
+	for (uint32 left = mask & ~colour; left; left &= left - 1)
+	{
+		int	r = __builtin_ctz(left);
+		if (Queue[r] != Memory.FillRAM[RASTER_FIRST + r])
+			changed |= 1u << r;
+	}
 
 	if ((mask & colour) && (QueueRed != PPU.FixedColourRed || QueueGreen != PPU.FixedColourGreen || QueueBlue != PPU.FixedColourBlue))
 		changed |= colour;
@@ -146,6 +201,21 @@ void S9xRasterCommitQueue (void)
 		PPU.FixedColourBlue  = QueueBlue;
 		Memory.FillRAM[0x2132] = Queue[0x2132 - RASTER_FIRST];
 		changed &= ~colour;
+	}
+
+	// Window positions, which games change on every line
+	if (changed & RASTER_WINDOW_MASK)
+	{
+		if (changed & RASTER_BIT(0x2126))
+			PPU.Window1Left = Memory.FillRAM[0x2126] = Queue[0x2126 - RASTER_FIRST];
+		if (changed & RASTER_BIT(0x2127))
+			PPU.Window1Right = Memory.FillRAM[0x2127] = Queue[0x2127 - RASTER_FIRST];
+		if (changed & RASTER_BIT(0x2128))
+			PPU.Window2Left = Memory.FillRAM[0x2128] = Queue[0x2128 - RASTER_FIRST];
+		if (changed & RASTER_BIT(0x2129))
+			PPU.Window2Right = Memory.FillRAM[0x2129] = Queue[0x2129 - RASTER_FIRST];
+		PPU.RecomputeClipWindows = TRUE;
+		changed &= ~RASTER_WINDOW_MASK;
 	}
 
 	if (!changed)

@@ -124,6 +124,8 @@ extern struct SLineMatrixData LineMatrixData [240];
 
 extern uint8  Mode7Depths [2];
 
+// Nothing calls this renderer any more, so nothing fills these in either
+static struct ClipDataPSP ClipPSP [2];
 ClipDataFix* pCurrentClipFix;
 
 #define ON_MAIN(N) \
@@ -316,7 +318,7 @@ void pspDrawFASTOBJSFix (bool8 OnMain, uint8 D, uint8 drawmode)
 			}
 			if (PPUPack.PPU.OBJ[S].VFlip)  BaseTile |= V_FLIP;
 
-			int clipcount = GPUPack.GFX.pCurrentClip->Count [4];
+			int clipcount = GPUPack.GFX.pCurrentClip->Count;
 			if (!clipcount) clipcount = 1;
 			
 			GPUPack.GFX.Z2 = ((PPUPack.PPU.OBJ[S].Priority + 1) * 4 + D);
@@ -325,12 +327,12 @@ void pspDrawFASTOBJSFix (bool8 OnMain, uint8 D, uint8 drawmode)
 			for (int clip = 0; clip < clipcount; clip++){
 		    int Left; 
 		    int Right;
-		    if (!GPUPack.GFX.pCurrentClip->Count [4]){
+		    if (!GPUPack.GFX.pCurrentClip->Count){
 					Left = 0;
 					Right = 256;
 		    }else{
-					Left = GPUPack.GFX.pCurrentClip->Left [clip][4];
-					Right = GPUPack.GFX.pCurrentClip->Right [clip][4];
+					Left = GPUPack.GFX.pCurrentClip->Left [clip];
+					Right = GPUPack.GFX.pCurrentClip->Right [clip];
 	    	}
 
 		    if (Right <= Left || PPUPack.PPU.OBJ[S].HPos + Size <= Left || PPUPack.PPU.OBJ[S].HPos >= Right) continue;
@@ -1476,7 +1478,7 @@ void pspRenderScreenFix (uint8 *Screen, bool8 sub, uint8 D, uint8 drawmode)
   GPUPack.GFX.S = Screen;
 
   if (!sub) {
-		GPUPack.GFX.pCurrentClip = &IPPU.ClipPSP [0];
+		GPUPack.GFX.pCurrentClip = &ClipPSP [0];
 		pCurrentClipFix = &IPPU.ClipFix [0];
 		BG0 = ON_MAIN (0);
 		BG1 = ON_MAIN (1);
@@ -1484,7 +1486,7 @@ void pspRenderScreenFix (uint8 *Screen, bool8 sub, uint8 D, uint8 drawmode)
 		BG3 = ON_MAIN (3);
 		OB  = ON_MAIN (4);
   } else {
-		GPUPack.GFX.pCurrentClip = &IPPU.ClipPSP [1];
+		GPUPack.GFX.pCurrentClip = &ClipPSP [1];
 		pCurrentClipFix = &IPPU.ClipFix [1];
 		BG0 = ON_SUB (0);
 		BG1 = ON_SUB (1);
@@ -1686,7 +1688,7 @@ void pspS9xUpdateScreenFix (){
 			//}
   		
   if (!os9x_easy&&!PPUPack.PPU.ForcedBlanking && ADD_OR_SUB_ON_ANYTHING && (GPUPack.GFX.r2130 & 0x30) != 0x30 &&
-	  	(!((GPUPack.GFX.r2130 & 0x30) == 0x10 && IPPU.ClipFix[1].GroupCount[5] == 0) || !((GPUPack.GFX.r2130 & 0x30) == 0x10 && IPPU.ClipPSP [1].Count[5] == 0))){	  		
+	  	(!((GPUPack.GFX.r2130 & 0x30) == 0x10 && IPPU.ClipFix[1].GroupCount[5] == 0) || !((GPUPack.GFX.r2130 & 0x30) == 0x10 && ClipPSP [1].Count == 0))){	  		
 	  fixedcol=((int)(IPPU.XB [PPUPack.PPU.FixedColourRed])<<3)|((int)(IPPU.XB [PPUPack.PPU.FixedColourGreen])<<11)|((int)(IPPU.XB [PPUPack.PPU.FixedColourBlue])<<19);	  	
 	  fixedcol16=((int)(IPPU.XB [PPUPack.PPU.FixedColourRed])<<0)|((int)(IPPU.XB [PPUPack.PPU.FixedColourGreen])<<5)|((int)(IPPU.XB [PPUPack.PPU.FixedColourBlue])<<10);	
 		INC_DEBUG_COUNT(TRANCE_COUNT);
@@ -2049,7 +2051,7 @@ info(32,2,"nothing on subscreen");
 		sceGuDisable(GU_ALPHA_TEST);
 	  
 		int zmin;
-		if ((!IPPU.ClipPSP [0].Count[5])&&SUB_OR_ADD(5)){
+		if ((!ClipPSP [0].Count)&&SUB_OR_ADD(5)){
 			//no colour window on mainscreen
 			//and sub_or_add back colour as well
 			//so no need to filter subscreen, the whole will be blended
@@ -2224,11 +2226,11 @@ info(32,2,"nothing on subscreen");
 	  	//setup back colors
 		int col=(((IPPU.ScreenColors [0])&31)<<3)|(((IPPU.ScreenColors [0]>>5)&31)<<11)|(((IPPU.ScreenColors [0]>>10)&31)<<19);
 	  	//sceGuClearColor((((IPPU.ScreenColors [0]>>0)&31)<<3)|(((IPPU.ScreenColors [0]>>5)&31)<<11)|(((IPPU.ScreenColors [0]>>10)&31)<<19));	  	
-	  	/*if (IPPU.ClipPSP [0].Count [5]) {
+	  	/*if (ClipPSP [0].Count) {
 			sceGuClearColor(col);
-	  		for (uint32 c = 0; c < IPPU.ClipPSP [0].Count [5]; c++) {
-	  			if (IPPU.ClipPSP [0].Right [c][5] > IPPU.ClipPSP [0].Left [c][5]){
-		     		sceGuScissor(IPPU.ClipPSP [0].Left [c][5],starty,(IPPU.ClipPSP [0].Right [c][5])+1,endy+1);
+	  		for (uint32 c = 0; c < ClipPSP [0].Count; c++) {
+	  			if (ClipPSP [0].Right [c] > ClipPSP [0].Left [c]){
+		     		sceGuScissor(ClipPSP [0].Left [c],starty,(ClipPSP [0].Right [c])+1,endy+1);
 	     			sceGuClear(GU_COLOR_BUFFER_BIT);
 	     		}
 	     	}
@@ -2517,7 +2519,7 @@ void pspDrawBackgroundOffsetFix (uint32 BGMode, uint32 bg, uint8 Z1, uint8 Z2)
 			}
 		}
 
-	int clipcount = GPUPack.GFX.pCurrentClip->Count [bg];
+	int clipcount = GPUPack.GFX.pCurrentClip->Count;
 	if (!clipcount)
 	    clipcount = 1;
 
@@ -2526,15 +2528,15 @@ void pspDrawBackgroundOffsetFix (uint32 BGMode, uint32 bg, uint8 Z1, uint8 Z2)
 	    uint32 Left;
 	    uint32 Right;
 
-	    if (!GPUPack.GFX.pCurrentClip->Count [bg])
+	    if (!GPUPack.GFX.pCurrentClip->Count)
 	    {
 		Left = 0;
 		Right = 256;
 	    }
 	    else
 	    {
-		Left = GPUPack.GFX.pCurrentClip->Left [clip][bg];
-		Right = GPUPack.GFX.pCurrentClip->Right [clip][bg];
+		Left = GPUPack.GFX.pCurrentClip->Left [clip];
+		Right = GPUPack.GFX.pCurrentClip->Right [clip];
 
 		if (Right <= Left)
 		    continue;

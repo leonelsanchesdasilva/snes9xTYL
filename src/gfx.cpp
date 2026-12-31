@@ -694,6 +694,9 @@ void S9xUpdateScreen (void)
 		UpdateScreenGU();
 		return;
 	}
+
+	if (IPPU.DirectColourMapsNeedRebuild)
+		S9xBuildDirectColourMaps();
 #endif
 
 	if (IPPU.OBJChanged || IPPU.InterlaceOBJ)

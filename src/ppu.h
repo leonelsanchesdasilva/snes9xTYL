@@ -40,12 +40,12 @@ struct ClipData
 extern int os9x_softrendering;
 struct ClipDataPSP
 {
-	// Visible regions of a line, for BG1-4, sprites and the colour window
-	// (main: not clipped to black; sub: colour math enabled).
+	// Visible regions of a layer on a line, or of the colour window (main: not
+	// clipped to black; sub: colour math enabled).
 	// Count 0: the whole line. Nothing visible: one region with Left > Right.
-	uint16	Count[6];
-	uint16	Left[6][6];
-	uint16	Right[6][6];
+	uint16	Count;
+	uint16	Left[3];
+	uint16	Right[3];
 };
 struct ClipDataFix
 {
@@ -91,7 +91,6 @@ struct InternalPPU
 	bool8	DirectColourMapsNeedRebuild;
 	bool8	FirstVRAMRead;
 	uint8	*TileCache8[3];
-	struct ClipDataPSP ClipPSP[2];
 	struct ClipDataFix ClipFix[2];
 	int		MainColorCount;
 	int		FixColorCount;

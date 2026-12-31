@@ -281,7 +281,11 @@ void S9xSetPPU (uint8 Byte, uint16 Address)
 						IPPU.ColorsChanged = TRUE;
 						PPU.Brightness = Byte & 0xf;
 						S9xFixColourBrightness();
+					#ifdef __PSP__
+						IPPU.DirectColourMapsNeedRebuild = TRUE;
+					#else
 						S9xBuildDirectColourMaps();
+					#endif
 						if (PPU.Brightness > IPPU.MaxBrightness)
 							IPPU.MaxBrightness = PPU.Brightness;
 					}

@@ -277,7 +277,7 @@ static void pspFilterClut(u16 *c) {
 static inline int pspSpriteTiles(int Size) {
 	int tiles=Size/8;
 	int rows=(GPUPack.GFX.EndY-GPUPack.GFX.StartY)/8+2;
-	return (rows<tiles ? rows : tiles)*(tiles+GPUPack.GFX.pCurrentClip->Count [4]);
+	return (rows<tiles ? rows : tiles)*(tiles+GPUPack.GFX.pCurrentClip->Count);
 }
 
 // Loads a palette into a copy that belongs to this list, as the GE may still
@@ -385,7 +385,7 @@ void pspDrawFASTOBJS (bool8 OnMain, uint8 D, uint8 drawmode)
 			}
 			if (PPUPack.PPU.OBJ[S].VFlip)  BaseTile |= V_FLIP;
 
-			int clipcount = GPUPack.GFX.pCurrentClip->Count [4];
+			int clipcount = GPUPack.GFX.pCurrentClip->Count;
 			if (!clipcount) clipcount = 1;
 			
 			GPUPack.GFX.Z2 = ((PPUPack.PPU.OBJ[S].Priority + 1) * 4 + D);
@@ -394,12 +394,12 @@ void pspDrawFASTOBJS (bool8 OnMain, uint8 D, uint8 drawmode)
 			for (int clip = 0; clip < clipcount; clip++){
 		    int Left; 
 		    int Right;
-		    if (!GPUPack.GFX.pCurrentClip->Count [4]){
+		    if (!GPUPack.GFX.pCurrentClip->Count){
 					Left = 0;
 					Right = 256;
 		    }else{
-					Left = GPUPack.GFX.pCurrentClip->Left [clip][4];
-					Right = GPUPack.GFX.pCurrentClip->Right [clip][4];
+					Left = GPUPack.GFX.pCurrentClip->Left [clip];
+					Right = GPUPack.GFX.pCurrentClip->Right [clip];
 	    	}
 
 		    if (Right <= Left || PPUPack.PPU.OBJ[S].HPos + Size <= Left || PPUPack.PPU.OBJ[S].HPos >= Right) continue;
@@ -547,7 +547,7 @@ void pspDrawOBJS (bool8 OnMain, uint8 D, uint8 drawmode) {
 		}
 		if (PPUPack.PPU.OBJ[S].VFlip)  BaseTile |= V_FLIP;
 
-		int clipcount = GPUPack.GFX.pCurrentClip->Count [4];
+		int clipcount = GPUPack.GFX.pCurrentClip->Count;
 		if (!clipcount) clipcount = 1;
 		
 		GPUPack.GFX.Z2 = ((PPUPack.PPU.OBJ[S].Priority + 1) * 4 + D);
@@ -559,12 +559,12 @@ void pspDrawOBJS (bool8 OnMain, uint8 D, uint8 drawmode) {
 		for (int clip = 0; clip < clipcount; clip++){
 			int Left; 
 			int Right;
-			if (!GPUPack.GFX.pCurrentClip->Count [4]){
+			if (!GPUPack.GFX.pCurrentClip->Count){
 					Left = 0;
 					Right = 256;
 			}else{
-					Left = GPUPack.GFX.pCurrentClip->Left [clip][4];
-					Right = GPUPack.GFX.pCurrentClip->Right [clip][4];
+					Left = GPUPack.GFX.pCurrentClip->Left [clip];
+					Right = GPUPack.GFX.pCurrentClip->Right [clip];
     		}
 
 			if (Right <= Left || PPUPack.PPU.OBJ[S].HPos + Size <= Left || PPUPack.PPU.OBJ[S].HPos >= Right) continue;
@@ -736,16 +736,16 @@ void pspDrawBackgroundMosaic (uint32 BGMode, uint32 bg, uint8 Z1, uint8 Z2) {
 		uint32 Left = 0;
 		uint32 Right = 256;
 
-		uint32 ClipCount = GPUPack.GFX.pCurrentClip->Count [bg];
+		uint32 ClipCount = GPUPack.GFX.pCurrentClip->Count;
 		uint32 HPos = HOffset;
 		uint32 PixWidth = PPUPack.PPU.Mosaic;
 
 		if (!ClipCount) ClipCount = 1;
 
 		for (uint32 clip = 0; clip < ClipCount; clip++) {
-	    if (GPUPack.GFX.pCurrentClip->Count [bg]) {
-				Left = GPUPack.GFX.pCurrentClip->Left [clip][bg];
-				Right = GPUPack.GFX.pCurrentClip->Right [clip][bg];
+	    if (GPUPack.GFX.pCurrentClip->Count) {
+				Left = GPUPack.GFX.pCurrentClip->Left [clip];
+				Right = GPUPack.GFX.pCurrentClip->Right [clip];
 				uint32 r = Left % PPUPack.PPU.Mosaic;
 				HPos = HOffset + Left;
 				PixWidth = PPUPack.PPU.Mosaic - r;
@@ -910,18 +910,18 @@ void pspDrawBackgroundMode5 (uint32 /* BGMODE */, uint32 bg, uint8 Z1, uint8 Z2)
 		b1 += (ScreenLine & 0x1f) << 5;
 		b2 += (ScreenLine & 0x1f) << 5;
 	
-		int clipcount = GPUPack.GFX.pCurrentClip->Count [bg];
+		int clipcount = GPUPack.GFX.pCurrentClip->Count;
 		if (!clipcount) clipcount = 1;
 		for (int clip = 0; clip < clipcount; clip++) {
 	    int Left;
 	    int Right;
 
-	    if (!GPUPack.GFX.pCurrentClip->Count [bg]) {
+	    if (!GPUPack.GFX.pCurrentClip->Count) {
 				Left = 0;
 				Right = 512;
 	    } else {
-				Left = GPUPack.GFX.pCurrentClip->Left [clip][bg]* 2;
-				Right = GPUPack.GFX.pCurrentClip->Right [clip][bg] * 2;
+				Left = GPUPack.GFX.pCurrentClip->Left [clip]* 2;
+				Right = GPUPack.GFX.pCurrentClip->Right [clip] * 2;
 
 				if (Right <= Left) continue;
 	    }
@@ -1216,19 +1216,19 @@ pgPrintBG(0,10,0xffff,str);
 		b1 += (ScreenLine & 0x1f) << 5;
 		b2 += (ScreenLine & 0x1f) << 5;
 
-		int clipcount = GPUPack.GFX.pCurrentClip->Count [bg];
+		int clipcount = GPUPack.GFX.pCurrentClip->Count;
 		if (!clipcount) clipcount = 1;
 		for (int clip = 0; clip < clipcount; clip++) {
 	    uint32 Left;
 	    uint32 Right;
 
 
-	    if (!GPUPack.GFX.pCurrentClip->Count [bg]) {
+	    if (!GPUPack.GFX.pCurrentClip->Count) {
 				Left = 0;
 				Right = 256;
 	    } else {
-				Left = GPUPack.GFX.pCurrentClip->Left [clip][bg];
-				Right = GPUPack.GFX.pCurrentClip->Right [clip][bg];
+				Left = GPUPack.GFX.pCurrentClip->Left [clip];
+				Right = GPUPack.GFX.pCurrentClip->Right [clip];
 
 				if (Right <= Left) continue;
 	    }	    
@@ -1395,21 +1395,20 @@ static void pspClearLines (int starty, int endy, int flags) {
 }
 
 // Clears the colour window of a segment.
-static void pspClearWindow (const struct ClipDataPSP *clip, int starty, int endy, int flags) {
-	if (!clip->Count [5]) {
+static void pspClearWindow (int segment, int sub, int starty, int endy, int flags) {
+	struct ClipDataPSP clip;
+
+	S9xRasterGetClip(segment,sub,5,&clip);
+	if (!clip.Count) {
 		pspClearLines(starty,endy,flags);
 		return;
 	}
 	if (!ge_list_reserve(0)) return;
-	for (int c=0;c<clip->Count [5];c++)
-		if (clip->Left [c][5]<clip->Right [c][5]) {
-			sceGuScissor(clip->Left [c][5],starty,clip->Right [c][5],endy+1);
+	for (int c=0;c<clip.Count;c++)
+		if (clip.Left [c]<clip.Right [c]) {
+			sceGuScissor(clip.Left [c],starty,clip.Right [c],endy+1);
 			sceGuClear(flags);
 		}
-}
-
-static inline bool pspNothingVisible (const struct ClipDataPSP *clip, int layer) {
-	return clip->Count [layer]==1 && clip->Left [0][layer]>=clip->Right [0][layer];
 }
 
 // All segments of the pass, and the lines they cover.
@@ -1418,14 +1417,16 @@ static int band_starty,band_endy;
 // Points the renderer at the next run of lines on which the layer has the same
 // window. Restores the whole pass when there are no more.
 static bool pspNextLayerRun (int *segment, int sub, int layer) {
+	static struct ClipDataPSP clip;
+
 	while (*segment<RasterSegmentCount) {
 		int first=*segment;
-		struct ClipDataPSP *clip=&RasterClips [RasterSegments [first].Clip][sub];
 
 		*segment=S9xRasterClipRun(first,sub,layer);
-		if (pspNothingVisible(clip,layer)) continue;
+		if (S9xRasterNothingVisible(first,sub,layer)) continue;
 
-		GPUPack.GFX.pCurrentClip=clip;
+		S9xRasterGetClip(first,sub,layer,&clip);
+		GPUPack.GFX.pCurrentClip=&clip;
 		GPUPack.GFX.StartY=RasterSegments [first].StartY;
 		GPUPack.GFX.EndY=RasterSegments [*segment-1].EndY;
 		sceGuScissor(0,GPUPack.GFX.StartY,256,GPUPack.GFX.EndY+1);
@@ -1535,24 +1536,25 @@ static int pspSegmentRun (int first, int what) {
 
 static bool pspColourMathVisible () {
 	for (int i=0;i<RasterSegmentCount;i++)
-		if (!pspNothingVisible(&RasterClips [RasterSegments [i].Clip][1],5)) return true;
+		if (!S9xRasterNothingVisible(i,1,5)) return true;
 	return false;
 }
 
 // Blends the subscreen or fixed colour, drawn in SUB_TARGET, over the lines.
-static void pspBlendLines (const struct RasterSegment *seg, int starty, int endy, bool twopass) {
-	const struct ClipDataPSP *mainclip=&RasterClips [seg->Clip][0];
-	const struct ClipDataPSP *subclip=&RasterClips [seg->Clip][1];
+static void pspBlendLines (int segment, int starty, int endy, bool twopass) {
+	const struct RasterSegment *seg=&RasterSegments [segment];
+	struct ClipDataPSP subclip;
 	const u32 fixed=pspColour32(seg->Fixed);
 	const int z=SUB_OR_ADD(5) ? 0 : 1; //the backdrop has depth 1
 	const int op=(add_sub_mode<=3) ? 2 : 0; //subtract or add
 	const u32 factor=(add_sub_mode==3 || add_sub_mode==6) ? 0xffffff : 0x7f7f7f;
 
-	if (pspNothingVisible(subclip,5) || !ge_list_reserve(0)) return;
+	if (S9xRasterNothingVisible(segment,1,5) || !ge_list_reserve(0)) return;
+	S9xRasterGetClip(segment,1,5,&subclip);
 
 	// Without a colour window, and with a blended backdrop, everything is
 	// blended. Otherwise the depth from the main screen says what is.
-	if (!mainclip->Count [5] && SUB_OR_ADD(5)) sceGuDisable(GU_DEPTH_TEST);
+	if (S9xRasterAllVisible(segment,0,5) && SUB_OR_ADD(5)) sceGuDisable(GU_DEPTH_TEST);
 	else sceGuEnable(GU_DEPTH_TEST);
 
 	if (twopass) {
@@ -1564,13 +1566,13 @@ static void pspBlendLines (const struct RasterSegment *seg, int starty, int endy
 	}
 	sceGuBlendFunc(op,GU_FIX,GU_FIX,factor,factor);
 
-	if (!subclip->Count [5]) {
+	if (!subclip.Count) {
 		pspCopyLines(starty,endy,z);
 		return;
 	}
-	for (int c=0;c<subclip->Count [5];c++)
-		if (subclip->Left [c][5]<subclip->Right [c][5]) {
-			sceGuScissor(subclip->Left [c][5],starty,subclip->Right [c][5],endy+1);
+	for (int c=0;c<subclip.Count;c++)
+		if (subclip.Left [c]<subclip.Right [c]) {
+			sceGuScissor(subclip.Left [c],starty,subclip.Right [c],endy+1);
 			pspCopyLines(starty,endy,z);
 		}
 	sceGuScissor(0,band_starty,256,band_endy+1);
@@ -1595,17 +1597,16 @@ static void pspRenderBlended () {
 
 	FOR_SEGMENT_RUNS(SAME_FIXED|SAME_SUBWINDOW) {
 		const struct RasterSegment *seg=&RasterSegments [first];
-		const struct ClipDataPSP *clip=&RasterClips [seg->Clip][1];
 		int endy=RasterSegments [next-1].EndY;
 
-		if (clip->Count [5]) {
+		if (!S9xRasterAllVisible(first,1,5)) {
 			// Nothing is blended outside the window: use black there, or
 			// almost black if that is what the colour test looks for.
 			sceGuClearColor((twopass && seg->Fixed==0) ? 1<<19 : 0);
 			pspClearLines(seg->StartY,endy,GU_COLOR_BUFFER_BIT);
 		}
 		sceGuClearColor(pspColour32(seg->Fixed));
-		pspClearWindow(clip,seg->StartY,endy,GU_COLOR_BUFFER_BIT);
+		pspClearWindow(first,1,seg->StartY,endy,GU_COLOR_BUFFER_BIT);
 	}
 	sceGuScissor(0,band_starty,256,band_endy+1);
 
@@ -1617,16 +1618,15 @@ static void pspRenderBlended () {
 	bool windowed=false;
 	FOR_SEGMENT_RUNS(SAME_BACKDROP|SAME_MAINWINDOW) {
 		const struct RasterSegment *seg=&RasterSegments [first];
-		const struct ClipDataPSP *clip=&RasterClips [seg->Clip][0];
 		int endy=RasterSegments [next-1].EndY;
 
-		if (clip->Count [5]) {
+		if (!S9xRasterAllVisible(first,0,5)) {
 			windowed=true;
 			sceGuClearColor(0);
 			pspClearLines(seg->StartY,endy,GU_COLOR_BUFFER_BIT);
 		}
 		sceGuClearColor(pspColour32(seg->Backdrop));
-		pspClearWindow(clip,seg->StartY,endy,GU_COLOR_BUFFER_BIT);
+		pspClearWindow(first,0,seg->StartY,endy,GU_COLOR_BUFFER_BIT);
 	}
 	sceGuScissor(0,band_starty,256,band_endy+1);
 
@@ -1639,7 +1639,7 @@ static void pspRenderBlended () {
 		sceGuDepthMask(GU_TRUE);
 		sceGuTexImage(0,256,256,256,(void*)(0x44000000+SUB_TARGET));
 		FOR_SEGMENT_RUNS(SAME_MAINWINDOW)
-			if (RasterClips [RasterSegments [first].Clip][0].Count [5])
+			if (!S9xRasterAllVisible(first,0,5))
 				pspCopyLines(RasterSegments [first].StartY,RasterSegments [next-1].EndY,0);
 		sceGuEnable(GU_ALPHA_TEST);
 		sceGuDepthFunc(GU_GREATER);
@@ -1654,7 +1654,7 @@ static void pspRenderBlended () {
 	}
 	sceGuClearDepth(1);
 	FOR_SEGMENT_RUNS(SAME_MAINWINDOW)
-		pspClearWindow(&RasterClips [RasterSegments [first].Clip][0],
+		pspClearWindow(first,0,
 			RasterSegments [first].StartY,RasterSegments [next-1].EndY,GU_DEPTH_BUFFER_BIT);
 	sceGuScissor(0,band_starty,256,band_endy+1);
 
@@ -1676,7 +1676,7 @@ static void pspRenderBlended () {
 	if (fixaddsub) sceGuColorFunc(GU_NOTEQUAL,0,0xFFFFFF);
 
 	FOR_SEGMENT_RUNS(SAME_FIXED|SAME_MAINWINDOW|SAME_SUBWINDOW)
-		pspBlendLines(&RasterSegments [first],RasterSegments [first].StartY,RasterSegments [next-1].EndY,twopass);
+		pspBlendLines(first,RasterSegments [first].StartY,RasterSegments [next-1].EndY,twopass);
 
 	sceGuDisable(GU_BLEND);
 	if (twopass||fixaddsub) sceGuDisable(GU_COLOR_TEST);
@@ -1708,15 +1708,14 @@ static void pspRenderPlain () {
 
 	FOR_SEGMENT_RUNS(SAME_BACKDROP|SAME_MAINWINDOW) {
 		const struct RasterSegment *seg=&RasterSegments [first];
-		const struct ClipDataPSP *clip=&RasterClips [seg->Clip][0];
 		int endy=RasterSegments [next-1].EndY;
 
-		if (clip->Count [5]) {
+		if (!S9xRasterAllVisible(first,0,5)) {
 			sceGuClearColor(0);
 			pspClearLines(seg->StartY,endy,GU_COLOR_BUFFER_BIT);
 		}
 		sceGuClearColor(pspColour32(seg->Backdrop));
-		pspClearWindow(clip,seg->StartY,endy,GU_COLOR_BUFFER_BIT);
+		pspClearWindow(first,0,seg->StartY,endy,GU_COLOR_BUFFER_BIT);
 	}
 	sceGuScissor(0,band_starty,256,band_endy+1);
 
@@ -2159,7 +2158,7 @@ static void pspDrawMode7Sprites (int bg, int z)
 {
 	int starty=GPUPack.GFX.StartY;
 	int endy=GPUPack.GFX.EndY+1;
-	int count=GPUPack.GFX.pCurrentClip->Count [bg];
+	int count=GPUPack.GFX.pCurrentClip->Count;
 	int clips=count ? count : 1;
 	const int SLICE_SIZE=64; //fits the GE texture cache
 
@@ -2168,8 +2167,8 @@ static void pspDrawMode7Sprites (int bg, int z)
 	struct Vertex *p=v;
 
 	for (int c=0;c<clips;c++) {
-		int left=count ? GPUPack.GFX.pCurrentClip->Left [c][bg] : 0;
-		int right=count ? GPUPack.GFX.pCurrentClip->Right [c][bg] : 256;
+		int left=count ? GPUPack.GFX.pCurrentClip->Left [c] : 0;
+		int right=count ? GPUPack.GFX.pCurrentClip->Right [c] : 256;
 
 		while (left<right) {
 			int next=(left&~(SLICE_SIZE-1))+SLICE_SIZE;

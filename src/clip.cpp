@@ -6,6 +6,9 @@
 
 #include "snes9x.h"
 #include "memmap.h"
+#ifdef __PSP__
+#include "raster_psp.h"
+#endif
 
 static uint8	region_map[6][6] =
 {
@@ -100,42 +103,104 @@ static inline void StoreWindowRegions (uint8 Mask, struct ClipData *Clip, int n_
 }
 
 #ifdef __PSP__
-// Stores the regions set in Visible for the GU renderer; see ClipDataPSP.
-static void StoreVisibleRegions (struct ClipDataPSP *Clip, int layer, uint8 Visible, int n_regions, const int16 *windows)
+static inline int AddEdge (uint16 *edges, int count, int x)
 {
-	const uint8	all = (1 << n_regions) - 1;
-	int			ct = 0;
+	int	i = count;
 
-	for (int c = 0; c < 6; c++)
-		Clip->Left[c][layer] = Clip->Right[c][layer] = 0;
+	while (edges[i - 1] > x)
+		i--;
+	if (edges[i - 1] == x)
+		return (count);
 
-	Visible &= all;
+	for (int j = count; j > i; j--)
+		edges[j] = edges[j - 1];
+	edges[i] = x;
+	return (count + 1);
+}
 
-	if (Visible == 0)
+// The same as S9xComputeClipWindows, for the GU renderer
+void S9xComputeRasterClip (struct RasterClip *clip)
+{
+	const int	left1 = PPU.Window1Left, right1 = PPU.Window1Right + 1;
+	const int	left2 = PPU.Window2Left, right2 = PPU.Window2Right + 1;
+	uint16		*edges = clip->Edges;
+	int			count = 2;
+
+	edges[0] = 0;
+	edges[1] = edges[2] = edges[3] = edges[4] = edges[5] = 256;
+
+	if (left1 < right1)
 	{
-		Clip->Left[0][layer] = 1;
-		ct = 1;
+		count = AddEdge(edges, count, left1);
+		count = AddEdge(edges, count, right1);
 	}
-	else
-	if (Visible != all)
+	if (left2 < right2)
 	{
-		for (int j = 0; j < n_regions; j++)
+		count = AddEdge(edges, count, left2);
+		count = AddEdge(edges, count, right2);
+	}
+
+	int			regions = count - 1;
+	const uint32	all = (1 << regions) - 1;
+	uint32		W1 = 0, W2 = 0;
+
+	for (int r = 0; r < regions; r++)
+	{
+		if (edges[r] >= left1 && edges[r] < right1)
+			W1 |= 1 << r;
+		if (edges[r] >= left2 && edges[r] < right2)
+			W2 |= 1 << r;
+	}
+
+	// Main screen layers only exist where colours are not clipped to black, and
+	// subscreen layers only matter where colour math is enabled.
+	const uint8		r2130 = Memory.FillRAM[0x2130], TMW = Memory.FillRAM[0x212e], TSW = Memory.FillRAM[0x212f];
+	const uint32	CW = CalcWindowMask(5, W1, W2);
+	const uint32	windows[4] = { 0, ~CW, CW, 0xff };
+	const uint32	main = ~windows[r2130 >> 6] & all, sub = ~windows[(r2130 >> 4) & 3] & all;
+	uint32			used = (main ^ (main >> 1)) | (sub ^ (sub >> 1));
+
+	clip->Visible[0][5] = main;
+	clip->Visible[1][5] = sub;
+
+	for (int j = 0; j < 5; j++)
+	{
+		uint32	m = main, s = sub;
+
+		if (((TMW | TSW) & (1 << j)) && !Settings.DisableGraphicWindows)
 		{
-			if (!(Visible & (1 << j)))
-				continue;
-
-			if (ct > 0 && Clip->Right[ct - 1][layer] == windows[j])
-				Clip->Right[ct - 1][layer] = windows[j + 1];
-			else
-			{
-				Clip->Left[ct][layer]  = windows[j];
-				Clip->Right[ct][layer] = windows[j + 1];
-				ct++;
-			}
+			const uint32	W = CalcWindowMask(j, W1, W2);
+			if (TMW & (1 << j))
+				m &= ~W;
+			if (TSW & (1 << j))
+				s &= ~W;
+			used |= (m ^ (m >> 1)) | (s ^ (s >> 1));
 		}
+		clip->Visible[0][j] = m;
+		clip->Visible[1][j] = s;
 	}
 
-	Clip->Count[layer] = ct;
+	// Remove the edges where nothing changes
+	for (int r = regions - 2; r >= 0; r--)
+	{
+		if (used & (1 << r))
+			continue;
+
+		const uint32	below = (1 << r) - 1;
+
+		for (int j = 0; j < 6; j++)
+		{
+			const uint32	m = clip->Visible[0][j], s = clip->Visible[1][j];
+			clip->Visible[0][j] = (m & below) | ((m >> 1) & ~below);
+			clip->Visible[1][j] = (s & below) | ((s >> 1) & ~below);
+		}
+		for (int k = r + 1; k < 5; k++)
+			edges[k] = edges[k + 1];
+		regions--;
+	}
+
+	clip->Regions = regions;
+	clip->Pad = 0;
 }
 #endif
 
@@ -271,23 +336,4 @@ void S9xComputeClipWindows (void)
 				StoreWindowRegions(0, &IPPU.Clip[sub][j], n_regions, windows, drawing_modes, sub);
 		}
 	}
-
-#ifdef __PSP__
-	// Main screen layers only exist where colours are not clipped to black, and
-	// subscreen layers only matter where colour math is enabled.
-	const uint8	color_window[2] = { (uint8) ~CW_color, (uint8) ~CW_math };
-
-	for (int sub = 0; sub < 2; sub++)
-	{
-		for (j = 0; j < 5; j++)
-		{
-			uint8	W = 0;
-			if (!Settings.DisableGraphicWindows && (Memory.FillRAM[sub + 0x212e] & (1 << j)))
-				W = CalcWindowMask(j, W1, W2);
-			StoreVisibleRegions(&IPPU.ClipPSP[sub], j, ~W & color_window[sub], n_regions, windows);
-		}
-
-		StoreVisibleRegions(&IPPU.ClipPSP[sub], 5, color_window[sub], n_regions, windows);
-	}
-#endif
 }
