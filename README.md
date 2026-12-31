@@ -1,10 +1,8 @@
-## Snes9xTYL Mod
+## Snes9xTYL Mod, by Leo
 
 Super Nintendo emulator for PlayStation Portable.
 
 Download the latest compiled commit here: [Releases](https://github.com/esmjanus/snes9xTYL/blob/mecm/Release/Releases.md)
-
-***Before updating, make sure to backup your SAVES and/or S9XTYLSAVES folders just in case something goes wrong.
 
 ### Help and Tips
 
@@ -25,31 +23,38 @@ Download the latest compiled commit here: [Releases](https://github.com/esmjanus
 - Gamma correction.
 - VSync support.
 - SDD1 encrypted roms (Star Ocean, Street Fight Alpha 2,...)
-- SA1 (slow), SuperFX (slow), C4, DSP1, DSP2, DSP3, DSP4 support.
+- SA1, SuperFX, C4, DSP1, DSP2, DSP3, DSP4 support.
 - Multiple sound frequencies : 22Khz, 32Khz, 44Khz.
 - Multiple stretching mode with or without smoothing
 - Detailed Battery informations.
 - 222, 266, 300 & 333Mhz PSP frequency.
 - Snapshot based Icon per game. Take a snapshot while ingame (using GUI) & then you'll have it in file browser.
-- 5 Rendering mode:
-	- Mode0 : Optimized Snes9x
-	- Mode1 : Original Snes9x 
-	- Mode2 : Hardware accelerated (using PSP's GU)
-	- Mode3 : Adaptive rendering Mode 2 + Mode 1 (default)
-	- Mode4 : Adaptive rendering Mode 2 + Mode 0
-Yes you read well, this version support nearly all the graphics effects of the Snes accelerated with PSP hardware.
-Except : offset mode & mode 7. Priority and blending are fully emulated.
-For the moment a few graphic glitches remain, we did our best for the moment in our knowledge. Please understand.
+- All SNES Rendering modes:
+	- Mode0: Optimized Snes9x
+	- Mode1: Original Snes9x 
+	- Mode2: Hardware accelerated (using PSP's GU)
+	- Mode3: Adaptive rendering Mode 2 + Mode 1 (default)
+	- Mode4: Adaptive rendering Mode 2 + Mode 0
+  - Mode5: Adaptive rendering Mode 1 + Mode 0
+  - Mode6: Adaptive rendering Mode 2 + Mode 1 + Mode 0
+  - Mode7: Hardware accelerated (using PSP's GU) with Mode7 effects (rotation, scaling, etc.)
+
+This version support nearly all the graphics effects of the SNES accelerated with PSP hardware.
+Priority and blending are fully emulated.
 
 -------------------------------------------------------------------------------------------------------
 
 ### Install
 
-/PSP/GAME/snes9xTYL/ (or any other folder)
+`/PSP/GAME/snes9xTYL/` (or any other folder)
+
 + EBOOT.PBP
 + logo.bmp           
 
-You can put the rom files anywhere you want, a "SAVES" subdirectory will be created in your install directory.
+You can put the ROM files anywhere you want.
+
+Once running, a "SAVES" subdirectory will be created in your install directory.
+
 All savestate files, sram files & jpg snapshots will be written in the "SAVES" subdir.
 
 -------------------------------------------------------------------------------------------------------
@@ -70,7 +75,8 @@ Compiled object files and intermediate artifacts are placed in `out/`, and the p
   - `make mehomeadhoc` — Media Engine with homehook and adhoc
   - `make mefat` — Media Engine with homehook, adhoc, and FAT support (without `BUILD_PRX`)
 
-On Windows with WSL (`Ubuntu-22.04` + `pspdev`) and PPSSPP:
+On Windows with WSL (`Ubuntu-22.04` + `pspdev`) and [PPSSPP](https://www.ppsspp.org/):
+
 ```powershell
 .\build_psp.ps1 cm -Clean -Run
 ```
@@ -86,27 +92,25 @@ On Windows with WSL (`Ubuntu-22.04` + `pspdev`) and PPSSPP:
 
 Default controls :
 
-PSP								|SNES		
+|PSP								|SNES		
 |-------------------------------|-------------------|
-|pad							|pad				|
-|LEFT TRIGGER + RIGHT TRIGGER	|menu (cm version)	|
+|pad                |pad                            |
+|LEFT TRIGGER + RIGHT TRIGGER	  | menu (cm version)	|
 |CROSS							|A					|
 |CIRCLE							|B					|
 |SQUARE							|X					|
 |TRIANGLE						|Y					|
-|START							|START				|
-|SELECT							|SELECT				|
-|LEFT TRIGGER					|L					|
-|RIGHT TRIGGER					|R					|
-
--------------------------------------------------------------------------------------------------------
-
+|START							|START			|
+|SELECT							|SELECT			|
+|LEFT TRIGGER				|L				  |
+|RIGHT TRIGGER			|R			    |
 
 -------------------------------------------------------------------------------------------------------
 
 ### Documentation & Wiki
 
 Additional documentation is maintained in the [Wiki](https://github.com/esmjanus/snes9xTYL/wiki):
+
 - [Porting Guide](https://github.com/esmjanus/snes9xTYL/wiki/Porting)
 - [SNES Hardware Reference](https://github.com/esmjanus/snes9xTYL/wiki/SNES-Hardware-Reference)
 - [Change History](https://github.com/esmjanus/snes9xTYL/wiki/Change-History)
