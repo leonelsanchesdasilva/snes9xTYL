@@ -93,6 +93,7 @@
 #include <string.h>
 #include "snes9x.h"
 #include "prof.h"
+#include "prof_log.h"
 #include "fxemu.h"
 #include "memmap.h"
 #include "debug.h"
@@ -1843,6 +1844,16 @@ static void prof_reset() {
 	g_prof_idle_cycles = 0;
 	g_prof_cur = PROF_CPU;
 	g_prof_last = sceKernelGetSystemTimeLow();
+	prof_log_restart();
+}
+
+static void prof_save() {
+	char path[300], title[200];
+	snprintf(path, sizeof(path), "%s/profile.txt", LaunchDir);
+	snprintf(title, sizeof(title), "%s: clock setting %d, engine %d, zoom %d, smoothing %d, vsync %d, frame skip %d, speed limit %d, speed hacks %d, SuperFX %d%%, APU %d",
+		Memory.ROMName, os9x_cpuclock, os9x_softrendering, os9x_render, os9x_smoothing, os9x_vsync, os9x_fskipvalue, os9x_speedlimit,
+		os9x_applyhacks, (int)Settings.SuperFXClockMultiplier, os9x_apuenabled);
+	prof_log_save(path, title);
 }
 
 bool8 S9xInitUpdate() {
@@ -2130,6 +2141,7 @@ bool8 S9xDeinitUpdate (int Width, int Height) {
 		int prof = prof_enter(PROF_OVERLAY);
 		SceKernelTimeval fps_now;
 		s_iFrameReal++;
+		prof_log_frame();
 		sceKernelLibcGettimeofday(&fps_now, 0);
 		unsigned long long fps_diff = (unsigned long long)(fps_now.tv_sec - s_tvStart.tv_sec) * 1000000ULL + fps_now.tv_usec - s_tvStart.tv_usec;
 		bool redraw = !guOverlayValid();
@@ -2139,6 +2151,10 @@ bool8 S9xDeinitUpdate (int Width, int Height) {
 			static const char names[PROF_COUNT + 1] = "CXDGSAVO";
 			unsigned int frames = s_iFrame;
 			unsigned int tenths = (unsigned int)(fps_diff / (100 * frames));
+			unsigned int idle = (unsigned int)((unsigned long long)g_prof_idle_cycles * 100 /
+				((unsigned long long)frames * Timings.H_Max_Master * Timings.V_Max_Master));
+			prof_log_second((unsigned int)fps_diff, frames, s_iFrameReal, idle, PPU.BGMode);
+			prof_log_restart();
 			fps_emu = (int)((unsigned long long)s_iFrame * 1000000ULL / fps_diff);
 			fps_ren = (int)((unsigned long long)s_iFrameReal * 1000000ULL / fps_diff);
 			snprintf(lines[0], sizeof(lines[0]), "T:%3u.%u", (tenths / 10) % 1000, tenths % 10);
@@ -2150,8 +2166,6 @@ bool8 S9xDeinitUpdate (int Width, int Height) {
 			// GU passes per frame, and share of SNES time skipped as idle.
 			tenths = g_prof_gu_calls * 10 / frames;
 			snprintf(lines[PROF_COUNT + 1], sizeof(lines[0]), "N:%3u.%u", (tenths / 10) % 1000, tenths % 10);
-			unsigned int idle = (unsigned int)((unsigned long long)g_prof_idle_cycles * 100 /
-				((unsigned long long)frames * Timings.H_Max_Master * Timings.V_Max_Master));
 			snprintf(lines[PROF_COUNT + 2], sizeof(lines[0]), "I:%4u%%", idle % 1000);
 			g_prof_gu_calls = 0;
 			g_prof_idle_cycles = 0;
@@ -2337,6 +2351,7 @@ void S9xProcessEvents( bool8 block ) {
 		}
 		before_pause();
 		if (!os9x_lowbat) {
+			prof_save();
 			if (CPU.SRAMModified) {
 				Memory.SaveSRAM( (char*)S9xGetSaveFilename(".SRM") );
 				CPU.SRAMModified=0;
@@ -3752,7 +3767,7 @@ static int init_snes_rom() {
   Settings.BlockInvalidVRAMAccessMaster = true;
   Settings.HDMATimingHack = 100;
   Settings.MaxSpriteTilesPerLine = 34;
-  Settings.DisableGSUCycleMode = os9x_applyhacks ? true : false;
+  Settings.DisableGSUCycleMode = false;
   Settings.InterpolationMethod = 2;
   Settings.SoundInputRate = 32040;
 
@@ -3893,6 +3908,7 @@ static int init_snes_rom() {
 static void close_snes_rom(){
 	os9x_paused=*os9x_paused_ptr=1;
 	StopSoundThread();
+	if (!os9x_lowbat) prof_save();
 #ifndef ME_SOUND
 	scePowerSetClockFrequency(222,222,111);
 #endif

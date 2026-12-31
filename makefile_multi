@@ -64,7 +64,7 @@ endif
 
 PLATFORMOBJ = psp/blitter.o psp/config.o psp/decrypt.o psp/filer.o psp/ge_queue.o \
 	psp/imageio.o psp/img_jpeg.o psp/math.o psp/menu.o psp/menu_fx.o \
-	psp/me/mem64.o psp/psp.o psp/psp_port_stubs.o psp/psp_ui.o psp/psplib.o psp/pg.o psp/psp_msg.o
+	psp/me/mem64.o psp/prof_log.o psp/psp.o psp/psp_port_stubs.o psp/psp_ui.o psp/psplib.o psp/pg.o psp/psp_msg.o
 
 MEOBJ =	psp/MediaEngine.o psp/mediaengineprx/me.o
 
