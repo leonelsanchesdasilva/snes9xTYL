@@ -49,37 +49,57 @@ static inline uint32 fx_getPlanes (const uint8 *row, uint32 bit)
 	return ((row[0] >> bit) & 1) | (((row[1] >> bit) & 1) << 1);
 }
 
-// Operand n of the opcode, as a register or an immediate value
-#define N				(op & 15)
-#define RN				(G->avReg[N])
+// Operand n of the opcode, as an immediate value or a register. op is the opcode
+// times 4, the size of the registers and, on the PSP, of an opcode table entry.
+#define N				((op >> 2) & 15)
+#define RN				(*(uint32 *) ((uint8 *) G->avReg + (op & 0x3c)))
 
 // Memory access
 #define RAMBYTE(adr)	(G->pvRamBank[USEX16(adr)])
-#define CYC(n)			(cycles += (n))
+#define CYC(n)			(left -= (n))
 #define LOADR14			(G->vRomBuffer = G->pvRomBank[USEX16(G->avReg[14])])
 
 // Read the byte at the program counter into the pipe, charging the per-byte
 // fetch cost: 1-2 cycles from the GSU cache (plus the fill of a 16-byte line
-// the first time), 5-6 from ROM/RAM. cacheSize is 0 while the cache is off.
-#define FETCH \
+// the first time), 5-6 from ROM/RAM.
+#define FETCH_ANYWHERE \
 { \
-	uint32	fetchOffset = USEX16(pc - cacheBase); \
+	uint32	fetchOffset = USEX16(pc - G->vCacheBaseReg); \
 	pipe = prgBank[USEX16(pc)]; \
-	if (__builtin_expect(fetchOffset < cacheSize, 1)) \
+	if (G->bCacheActive && fetchOffset < 512) \
 	{ \
-		if (__builtin_expect(!((cacheMask >> (fetchOffset >> 4)) & 1), 0)) \
+		if (!((G->vCacheMask >> (fetchOffset >> 4)) & 1)) \
 		{ \
-			cacheMask |= 1U << (fetchOffset >> 4); \
+			G->vCacheMask |= 1U << (fetchOffset >> 4); \
 			CYC(G->vCostMem << 4); \
 		} \
-		CYC(costCache); \
+		CYC(G->vCostCache); \
 	} \
 	else \
 		CYC(G->vCostMem); \
 }
 
+// Nearly all fetches are from a window of addresses that cost the same, see
+// new_window
+#define IN_WINDOW		__builtin_expect(pc - windowStart < windowSize, 1)
+
+#define FETCH_IN_WINDOW \
+{ \
+	pipe = prgBank[pc]; \
+	CYC(windowCost); \
+}
+
+// For common instructions, loads to R14 and R15 use FETCH_ANYWHERE to save code
+#define FETCH \
+{ \
+	if (IN_WINDOW) \
+		FETCH_IN_WINDOW \
+	else \
+		FETCH_ANYWHERE \
+}
+
 #define CLEAR_PREFIXES \
-	prefix = 0; \
+	table = TABLE_ALT0; \
 	sreg = dreg = &G->avReg[0]
 
 // End an instruction that does not write to the destination register
@@ -105,16 +125,19 @@ static inline uint32 fx_getPlanes (const uint8 *row, uint32 bit)
 #define START_CACHE \
 	{ \
 		G->vCacheFlags = 0; \
-		cacheMask = 0; \
-		cacheBase = pc & 0xfff0; \
-		cacheSize = 512; \
+		G->vCacheMask = 0; \
+		G->vCacheBaseReg = pc & 0xfff0; \
+		G->bCacheActive = TRUE; \
+		windowSize = 0; \
 	}
 
 // The interpreter reads its opcode table, the registers and the game's code for
 // every instruction. The PSP's data cache only holds two lines with the same
-// address bits, so the table and the registers must not overlap in it. Being in
-// the same section of this file (6 KB in total, the cache repeats every 8 KB)
-// ensures that. The table can't be const then, as the registers aren't.
+// address bits, so the table and the registers should not overlap in it. Being in
+// the same section of this file, the 2 KB of registers directly follow the 8 KB
+// of tables. The cache repeats every 8 KB, so they overlap the first 2 KB of the
+// tables, and those are for prefixes that games hardly use. The table can't be
+// const then, as the registers aren't.
 struct FxRegs_s	GSU;
 #ifdef S9X_USE_GP
 #define FX_TABLE	const void *
@@ -297,12 +320,12 @@ static int __attribute__((noinline, noclone)) fx_interpret (struct FxRegs_s *G, 
 #define X14(l)			X12(l), X2(l)
 #define X15(l)			X14(l), &&l
 #define X16(l)			X14(l), X2(l)
-#define TABLE(st, ld, plot, color, add, sub, and_, mult, asr, jmp, fmult, ibt, ibt14, ibt15, or_, getc, getb, iwt, iwt14, iwt15) \
+#define TABLE(to, to14, to15, with, from, alt1, alt2, st, ld, plot, color, add, sub, and_, mult, asr, jmp, fmult, ibt, ibt14, ibt15, or_, getc, getb, iwt, iwt14, iwt15) \
 	/* 00 */ &&op_stop, &&op_nop, &&op_cache, &&op_lsr, &&op_rol, &&op_bra, &&op_bge, &&op_blt, \
 	/* 08 */ &&op_bne, &&op_beq, &&op_bpl, &&op_bmi, &&op_bcc, &&op_bcs, &&op_bvc, &&op_bvs, \
-	/* 10 */ X14(op_to), &&op_to_r14, &&op_to_r15, \
-	/* 20 */ X16(op_with), \
-	/* 30 */ X12(st), &&op_loop, &&op_alt1, &&op_alt2, &&op_alt3, \
+	/* 10 */ X14(to), &&to14, &&to15, \
+	/* 20 */ X16(with), \
+	/* 30 */ X12(st), &&op_loop, &&alt1, &&alt2, &&op_alt3, \
 	/* 40 */ X12(ld), &&plot, &&op_swap, &&color, &&op_not, \
 	/* 50 */ X16(add), \
 	/* 60 */ X16(sub), \
@@ -311,45 +334,59 @@ static int __attribute__((noinline, noclone)) fx_interpret (struct FxRegs_s *G, 
 	/* 90 */ &&op_sbk, X4(op_link), &&op_sex, &&asr, &&op_ror, \
 	/* 98 */ X6(jmp), &&op_lob, &&fmult, \
 	/* a0 */ X14(ibt), &&ibt14, &&ibt15, \
-	/* b0 */ X16(op_from), \
+	/* b0 */ X16(from), \
 	/* c0 */ &&op_hib, X15(or_), \
 	/* d0 */ X14(op_inc), &&op_inc_r14, &&getc, \
 	/* e0 */ X14(op_dec), &&op_dec_r14, &&getb, \
 	/* f0 */ X14(iwt), &&iwt14, &&iwt15
 
-	static FX_TABLE	opcodes[1024] S9X_NEAR =
+#define TO			op_to, op_to_r14, op_to_r15
+#define MOVE		op_move, op_move_r14, op_move_r15
+#define TABLE0(...) \
+	TABLE(__VA_ARGS__, op_alt1, op_alt2, op_stw, op_ldw, op_plot, op_color, op_add, op_sub, op_and, op_mult, op_asr, op_jmp, op_fmult, \
+		  op_ibt, op_ibt_r14, op_ibt_r15, op_or, op_getc, op_getb, op_iwt, op_iwt_r14, op_iwt_r15)
+#define TABLE1(...) \
+	TABLE(__VA_ARGS__, op_alt1, op_alt3, op_stb, op_ldb, op_rpix, op_cmode, op_adc, op_sbc, op_bic, op_umult, op_div2, op_ljmp, op_lmult, \
+		  op_lms, op_lms_r14, op_lms_r15, op_xor, op_getc, op_getbh, op_lm, op_lm_r14, op_lm_r15)
+#define TABLE2(...) \
+	TABLE(__VA_ARGS__, op_alt3, op_alt2, op_stw, op_ldw, op_plot, op_color, op_add_i, op_sub_i, op_and_i, op_mult_i, op_asr, op_jmp, op_fmult, \
+		  op_sms, op_sms, op_sms, op_or_i, op_ramb, op_getbl, op_sm, op_sm, op_sm)
+#define TABLE3(...) \
+	TABLE(__VA_ARGS__, op_alt3, op_alt3, op_stb, op_ldb, op_rpix, op_cmode, op_adc_i, op_cmp, op_bic_i, op_umult_i, op_div2, op_ljmp, op_lmult, \
+		  op_lms, op_lms_r14, op_lms_r15, op_xor_i, op_romb, op_getbs, op_lm, op_lm_r14, op_lm_r15)
+
+	// One table for each combination of prefixes
+	static FX_TABLE	opcodes[8 * 256] S9X_NEAR =
 	{
-		// ALT0
-		TABLE(op_stw, op_ldw, op_plot, op_color, op_add, op_sub, op_and, op_mult, op_asr, op_jmp, op_fmult,
-			  op_ibt, op_ibt_r14, op_ibt_r15, op_or, op_getc, op_getb, op_iwt, op_iwt_r14, op_iwt_r15),
-		// ALT1
-		TABLE(op_stb, op_ldb, op_rpix, op_cmode, op_adc, op_sbc, op_bic, op_umult, op_div2, op_ljmp, op_lmult,
-			  op_lms, op_lms_r14, op_lms_r15, op_xor, op_getc, op_getbh, op_lm, op_lm_r14, op_lm_r15),
-		// ALT2
-		TABLE(op_stw, op_ldw, op_plot, op_color, op_add_i, op_sub_i, op_and_i, op_mult_i, op_asr, op_jmp, op_fmult,
-			  op_sms, op_sms, op_sms, op_or_i, op_ramb, op_getbl, op_sm, op_sm, op_sm),
-		// ALT3
-		TABLE(op_stb, op_ldb, op_rpix, op_cmode, op_adc_i, op_cmp, op_bic_i, op_umult_i, op_div2, op_ljmp, op_lmult,
-			  op_lms, op_lms_r14, op_lms_r15, op_xor_i, op_romb, op_getbs, op_lm, op_lm_r14, op_lm_r15)
+		TABLE1(MOVE, op_with_alt1, op_moves),
+		TABLE2(MOVE, op_with_alt2, op_moves),
+		TABLE3(MOVE, op_with_alt3, op_moves),
+		TABLE0(MOVE, op_with, op_moves),
+		TABLE0(TO, op_with, op_from),
+		TABLE1(TO, op_with_alt1, op_from),
+		TABLE2(TO, op_with_alt2, op_from),
+		TABLE3(TO, op_with_alt3, op_from)
 	};
+
+#define TABLE_B(alt)	(opcodes + ((((alt) - 1) & 3) << 8))
+#define TABLE_ALT(alt)	(opcodes + ((4 + (alt)) << 8))
+#define TABLE_ALT0		TABLE_ALT(0)
 
 	// At the start of an instruction, R15 in memory is the same as pc. Later in
 	// the instruction only pc is valid.
 	uint32			pc        = G->avReg[15];
 	uint32			pipe      = G->vPipe;
-	uint32			prefix    = G->vStatusReg & PREFIXES;
+	const uint32	alt       = (G->vStatusReg >> 8) & 3;
+	FX_TABLE		*table    = (G->vStatusReg & FLG_B) ? TABLE_B(alt) : TABLE_ALT(alt);	// for the prefixes
 	uint32			*sreg     = G->pvSreg;
 	uint32			*dreg     = G->pvDreg;
 	uint32			sign      = G->vSign;		// bit 15
 	uint32			zero      = G->vZero;		// low 16 bits all 0
 	uint32			carry     = G->vCarry;		// 0 or 1
 	uint32			overflow  = G->vOverflow;	// 0 or not 0
-	uint32			cycles    = G->vCycles;
-	const uint32	costCache = G->vCostCache;
+	int32			left      = limit - G->vCycles;	// cycles until the limit
 	const uint8		*prgBank  = G->pvPrgBank;
-	uint32			cacheBase = G->vCacheBaseReg;
-	uint32			cacheSize = G->bCacheActive ? 512 : 0;
-	uint32			cacheMask = G->vCacheMask;
+	uint32			windowStart = 0, windowSize = 0, windowCost = 0;
 	int				reason = FX_DONE;
 	uint32			op, taken;
 
@@ -363,14 +400,63 @@ wrote_r14_r15:
 	CLEAR_PREFIXES;
 
 next:
-	if (__builtin_expect(cycles >= limit, 0))
+	if (__builtin_expect(left <= 0, 0))
 		goto leave;
 
 step:
-	op = pipe;
+	op = pipe << 2;
 	G->avReg[15] = pc;
-	FETCH;
-	goto *opcodes[(prefix & (FLG_ALT1 | FLG_ALT2)) | op];
+	if (!IN_WINDOW)
+		goto new_window;
+	FETCH_IN_WINDOW;
+
+fetched:
+	goto **(FX_TABLE *) ((const uint8 *) table + op * (sizeof(void *) / 4));
+
+// Fetch from outside of the window, and find the largest one around the address:
+// the loaded lines of the GSU cache, everything before or behind the cache, or
+// the whole bank. It never wraps around, so pc needs no masking in it.
+new_window:
+	FETCH_ANYWHERE;
+	windowSize = 0;
+	if (left > 0 && pc <= 0xffff)	// not for the last instruction
+	{
+		const int32	base = USEX16(G->vCacheBaseReg);
+		const uint32	offset = USEX16(pc - base);
+		int32			start = 0, end = 0x10000;
+
+		windowCost = G->vCostMem;
+		if (G->bCacheActive)
+		{
+			if (offset < 512)
+			{
+				const uint32	line = offset >> 4;
+				const uint32	missingBefore = ~(G->vCacheMask << (31 - line));
+				const uint32	missingBehind = ~(G->vCacheMask >> line);
+
+				start = end = pc - (offset & 15);
+				start -= ((missingBefore ? __builtin_clz(missingBefore) : 32) - 1) << 4;
+				end += (missingBehind ? __builtin_ctz(missingBehind) : 32) << 4;
+				windowCost = G->vCostCache;
+			}
+			else
+			if ((int32) pc >= base)
+				start = base + 512;
+			else
+			{
+				start = base + 512 - 0x10000;
+				end = base;
+			}
+		}
+
+		if (start < 0)
+			start = 0;
+		if (end > 0x10000)
+			end = 0x10000;
+		windowStart = start;
+		windowSize = end - start;
+	}
+	goto fetched;
 
 // 00 - stop - stop GSU execution (and maybe generate an IRQ)
 op_stop:
@@ -391,7 +477,7 @@ op_nop:
 
 // 02 - cache - reintialize GSU cache
 op_cache:
-	if (cacheBase != (pc & 0xfff0) || !cacheSize)
+	if (G->vCacheBaseReg != (pc & 0xfff0) || !G->bCacheActive)
 		START_CACHE;
 	DONE;
 
@@ -436,45 +522,49 @@ branch:
 }
 
 // 10-1f - to rn - set register n as destination register
-// 10-1f (B) - move rn - move one register to another (if B flag is set)
 op_to:
-	if (prefix & FLG_B)
-	{
-		RN = *sreg;
-		DONE;
-	}
 	dreg = &RN;
 	pc++;
 	goto next;
 
 op_to_r14:
-	if (prefix & FLG_B)
-	{
-		G->avReg[14] = *sreg;
-		LOADR14;
-		DONE;
-	}
 	dreg = &G->avReg[14];
 	pc++;
 	goto next;
 
 op_to_r15:
-	if (prefix & FLG_B)
-	{
-		pc = *sreg;
-		CLEAR_PREFIXES;
-		goto next;
-	}
 	dreg = &G->avReg[15];
 	pc++;
 	goto next;
 
-// 20-2f - with rn - set register n as source and destination register
-op_with:
-	prefix |= FLG_B;
-	sreg = dreg = &RN;
-	pc++;
+// 10-1f (B) - move rn - move one register to another (if B flag is set)
+op_move:
+	RN = *sreg;
+	DONE;
+
+op_move_r14:
+	G->avReg[14] = *sreg;
+	LOADR14;
+	DONE;
+
+op_move_r15:
+	pc = *sreg;
+	CLEAR_PREFIXES;
 	goto next;
+
+// 20-2f - with rn - set register n as source and destination register
+#define WITH(alt) \
+	{ \
+		table = TABLE_B(alt); \
+		sreg = dreg = &RN; \
+		pc++; \
+		goto next; \
+	}
+
+op_with:		WITH(0);
+op_with_alt1:	WITH(1);
+op_with_alt2:	WITH(2);
+op_with_alt3:	WITH(3);
 
 // 30-3b - stw (rn) - store word
 op_stw:
@@ -506,17 +596,17 @@ op_loop:
 
 // 3d-3f - alt1, alt2, alt3 - select the meaning of the next instruction
 op_alt1:
-	prefix = (prefix & ~FLG_B) | FLG_ALT1;
+	table = TABLE_ALT(1);
 	pc++;
 	goto next;
 
 op_alt2:
-	prefix = (prefix & ~FLG_B) | FLG_ALT2;
+	table = TABLE_ALT(2);
 	pc++;
 	goto next;
 
 op_alt3:
-	prefix = FLG_ALT1 | FLG_ALT2;
+	table = TABLE_ALT(3);
 	pc++;
 	goto next;
 
@@ -680,7 +770,7 @@ op_cmp:		{ SUBTRACT(RN, 0); sign = zero = s; DONE; }
 
 // 70 - merge - R7 as upper byte, R8 as lower byte (used for texture-mapping)
 op_merge:
-	if (pipe == textureLoops[0][0] && !prefix && dreg == &G->avReg[0])
+	if (pipe == textureLoops[0][0] && table == TABLE_ALT0 && dreg == &G->avReg[0])
 	{
 		sreg = dreg;
 		reason = FX_TEXTURE_LOOP;
@@ -798,33 +888,33 @@ op_lmult:
 }
 
 // a0-af - ibt rn, #pp - immediate byte transfer
-#define READ_BYTE(v) \
+#define READ_BYTE(v, FETCH_NEXT) \
 	uint32	v = pipe; \
 	pc++; \
-	FETCH
+	FETCH_NEXT
 
-op_ibt:		{ READ_BYTE(v); RN = SEX8(v); DONE; }
-op_ibt_r14:	{ READ_BYTE(v); G->avReg[14] = SEX8(v); LOADR14; DONE; }
-op_ibt_r15:	{ READ_BYTE(v); pc = SEX8(v); CLEAR_PREFIXES; goto next; }
+op_ibt:		{ READ_BYTE(v, FETCH); RN = SEX8(v); DONE; }
+op_ibt_r14:	{ READ_BYTE(v, FETCH_ANYWHERE); G->avReg[14] = SEX8(v); LOADR14; DONE; }
+op_ibt_r15:	{ READ_BYTE(v, FETCH_ANYWHERE); pc = SEX8(v); CLEAR_PREFIXES; goto next; }
 
 // a0-af (ALT1) - lms rn, (yy) - load word from RAM (short address)
-#define LOAD_SHORT(v) \
-	READ_BYTE(v); \
+#define LOAD_SHORT(v, FETCH_NEXT) \
+	READ_BYTE(v, FETCH_NEXT); \
 	CYC(G->vCostMem << 1); \
 	v <<= 1; \
 	G->vLastRamAdr = v; \
 	v = RAMBYTE(v) | ((uint32) RAMBYTE(v + 1) << 8)
 
-op_lms:		{ LOAD_SHORT(v); RN = v; DONE; }
-op_lms_r14:	{ LOAD_SHORT(v); G->avReg[14] = v; LOADR14; DONE; }
-op_lms_r15:	{ LOAD_SHORT(v); pc = v; CLEAR_PREFIXES; goto next; }
+op_lms:		{ LOAD_SHORT(v, FETCH); RN = v; DONE; }
+op_lms_r14:	{ LOAD_SHORT(v, FETCH_ANYWHERE); G->avReg[14] = v; LOADR14; DONE; }
+op_lms_r15:	{ LOAD_SHORT(v, FETCH_ANYWHERE); pc = v; CLEAR_PREFIXES; goto next; }
 
 // a0-af (ALT2) - sms (yy), rn - store word in RAM (short address)
 // XXX: If rn == r15, is the value of r15 before or after the extra byte is read ?
 op_sms:
 {
 	uint32	v = RN;
-	READ_BYTE(adr);
+	READ_BYTE(adr, FETCH);
 	CYC(G->vCostMem << 1);
 	adr <<= 1;
 	G->vLastRamAdr = adr;
@@ -834,17 +924,18 @@ op_sms:
 }
 
 // b0-bf - from rn - set source register
-// b0-bf (B) - moves rn - move register to register, and set flags, (if B flag is set)
 op_from:
-	if (prefix & FLG_B)
-	{
-		uint32	v = RN;
-		overflow = v & 0x80;
-		WRITE_SZ(v);
-	}
 	sreg = &RN;
 	pc++;
 	goto next;
+
+// b0-bf (B) - moves rn - move register to register, and set flags, (if B flag is set)
+op_moves:
+{
+	uint32	v = RN;
+	overflow = v & 0x80;
+	WRITE_SZ(v);
+}
 
 // c1-cf - or rn, xor rn, or #n, xor #n
 op_or:		WRITE_SZ(*sreg | RN);
@@ -891,33 +982,33 @@ op_getbl:	CYC(G->vCostMem); WRITE((*sreg & 0xff00) | G->vRomBuffer);
 op_getbs:	CYC(G->vCostMem); WRITE((uint32) SEX8(G->vRomBuffer));
 
 // f0-ff - iwt rn, #xx - immediate word transfer to register
-#define READ_WORD_OPERAND(v) \
-	READ_BYTE(v); \
+#define READ_WORD_OPERAND(v, FETCH_NEXT) \
+	READ_BYTE(v, FETCH_NEXT); \
 	pc++; \
 	v |= pipe << 8; \
-	FETCH
+	FETCH_NEXT
 
-op_iwt:		{ READ_WORD_OPERAND(v); RN = v; DONE; }
-op_iwt_r14:	{ READ_WORD_OPERAND(v); G->avReg[14] = v; LOADR14; DONE; }
-op_iwt_r15:	{ READ_WORD_OPERAND(v); pc = v; CLEAR_PREFIXES; goto next; }
+op_iwt:		{ READ_WORD_OPERAND(v, FETCH); RN = v; DONE; }
+op_iwt_r14:	{ READ_WORD_OPERAND(v, FETCH_ANYWHERE); G->avReg[14] = v; LOADR14; DONE; }
+op_iwt_r15:	{ READ_WORD_OPERAND(v, FETCH_ANYWHERE); pc = v; CLEAR_PREFIXES; goto next; }
 
 // f0-ff (ALT1) - lm rn, (xx) - load word from RAM
-#define LOAD_LONG(v) \
-	READ_WORD_OPERAND(v); \
+#define LOAD_LONG(v, FETCH_NEXT) \
+	READ_WORD_OPERAND(v, FETCH_NEXT); \
 	CYC(G->vCostMem << 1); \
 	G->vLastRamAdr = v; \
 	v = RAMBYTE(v) | ((uint32) RAMBYTE(v ^ 1) << 8)
 
-op_lm:		{ LOAD_LONG(v); RN = v; DONE; }
-op_lm_r14:	{ LOAD_LONG(v); G->avReg[14] = v; LOADR14; DONE; }
-op_lm_r15:	{ LOAD_LONG(v); pc = v; CLEAR_PREFIXES; goto next; }
+op_lm:		{ LOAD_LONG(v, FETCH); RN = v; DONE; }
+op_lm_r14:	{ LOAD_LONG(v, FETCH_ANYWHERE); G->avReg[14] = v; LOADR14; DONE; }
+op_lm_r15:	{ LOAD_LONG(v, FETCH_ANYWHERE); pc = v; CLEAR_PREFIXES; goto next; }
 
 // f0-ff (ALT2) - sm (xx), rn - store word in RAM
 // XXX: If rn == r15, is the value of r15 before or after the extra bytes are read ?
 op_sm:
 {
 	uint32	v = RN;
-	READ_WORD_OPERAND(adr);
+	READ_WORD_OPERAND(adr, FETCH);
 	CYC(G->vCostMem << 1);
 	G->vLastRamAdr = adr;
 	RAMBYTE(adr) = (uint8) v;
@@ -928,17 +1019,15 @@ op_sm:
 leave:
 	G->avReg[15]     = pc;
 	G->vPipe         = pipe;
-	G->vStatusReg    = (G->vStatusReg & ~PREFIXES) | prefix;
+	op               = (table - opcodes) >> 8;
+	G->vStatusReg    = (G->vStatusReg & ~PREFIXES) | ((op < 4) ? (FLG_B | (((op + 1) & 3) << 8)) : ((op - 4) << 8));
 	G->pvSreg        = sreg;
 	G->pvDreg        = dreg;
 	G->vSign         = sign;
 	G->vZero         = zero;
 	G->vCarry        = carry;
 	G->vOverflow     = overflow ? 0x8000 : 0;
-	G->vCycles       = cycles;
-	G->vCacheBaseReg = cacheBase;
-	G->bCacheActive  = cacheSize != 0;
-	G->vCacheMask    = cacheMask;
+	G->vCycles       = limit - left;
 
 	return (reason);
 }
@@ -970,6 +1059,7 @@ uint32 fx_run (uint32 nInstructions)
 	}
 
 	// With no cycles to spend, the interpreter runs a single instruction
+	GSU.vCycles = 0;
 	GSU.vCounter = nInstructions;
 	while (TF(G) && (GSU.vCounter-- > 0))
 		fx_interpretMore(0);
