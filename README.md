@@ -110,11 +110,14 @@ Default controls :
 
 ### Documentation & Wiki
 
-Additional documentation is maintained in the [Wiki](https://github.com/esmjanus/snes9xTYL/wiki):
+Additional documentation is maintained in the [Wiki](https://github.com/leonelsanchesdasilva/snes9xTYL/wiki):
 
-- [Porting Guide](https://github.com/esmjanus/snes9xTYL/wiki/Porting)
-- [SNES Hardware Reference](https://github.com/esmjanus/snes9xTYL/wiki/SNES-Hardware-Reference)
-- [Change History](https://github.com/esmjanus/snes9xTYL/wiki/Change-History)
-- [Credits](https://github.com/esmjanus/snes9xTYL/wiki/Credits)
+- [Porting Guide](https://github.com/leonelsanchesdasilva/snes9xTYL/wiki/Porting)
+- [SNES Hardware Reference](https://github.com/leonelsanchesdasilva/snes9xTYL/wiki/SNES-Hardware-Reference)
+- [PSP Hardware Reference](https://github.com/leonelsanchesdasilva/snes9xTYL/wiki/PSP-Hardware-Reference)
+- [Benchmarks](https://github.com/leonelsanchesdasilva/snes9xTYL/wiki/Benchmarks)
+- [Unexplored Optimizations](https://github.com/leonelsanchesdasilva/snes9xTYL/wiki/Unexplored-Optimizations)
+- [Change History](https://github.com/leonelsanchesdasilva/snes9xTYL/wiki/Change-History)
+- [Credits](https://github.com/leonelsanchesdasilva/snes9xTYL/wiki/Credits)
 
-See also [CHANGELOG.md](CHANGELOG.md) and [Todo.md](Todo.md).
+See also [CHANGELOG.md](CHANGELOG.md), [Todo.md](Todo.md), and [BENCHMARK.md](BENCHMARK.md).
