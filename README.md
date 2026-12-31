@@ -1,6 +1,8 @@
 ## Snes9xTYL Mod, by Leo
 
-Super Nintendo emulator for PlayStation Portable.
+Super Nintendo emulator for PlayStation Portable. 
+
+This is a fork of the best SNES emulator for PSP I could find around 2022~2023, Snes9xTYL, with some additional features and fixes. In my experience, this version runs faster than the original Snes9xTYL and has better compatibility with some games, without freezing the PSP (Ogre Battle is one of them). It also has a few additional features, such as support for the PSP Media Engine, which allows for better audio performance.
 
 Download the latest compiled commit here: [Releases](https://github.com/esmjanus/snes9xTYL/blob/mecm/Release/Releases.md)
 
@@ -39,8 +41,7 @@ Download the latest compiled commit here: [Releases](https://github.com/esmjanus
   - Mode6: Adaptive rendering Mode 2 + Mode 1 + Mode 0
   - Mode7: Hardware accelerated (using PSP's GU) with Mode7 effects (rotation, scaling, etc.)
 
-This version support nearly all the graphics effects of the SNES accelerated with PSP hardware.
-Priority and blending are fully emulated.
+This version support nearly all the graphics effects of the SNES accelerated with PSP hardware. Priority and blending are fully emulated.
 
 -------------------------------------------------------------------------------------------------------
 
