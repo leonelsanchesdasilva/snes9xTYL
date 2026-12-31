@@ -6,9 +6,9 @@ $(shell mkdir -p $(OUT_DIR) $(RELEASE_DIR))
 TARGET = $(OUT_DIR)/snes9xTYL
 
 ifdef ME_ACTIVE
-EMUNAME_VERSION = Snes9xTYLme Mod 180404
+EMUNAME_VERSION = Snes9xTYLme Mod by Leo
 else
-EMUNAME_VERSION = Snes9xTYLcm Mod 180404
+EMUNAME_VERSION = Snes9xTYLcm Mod by Leo
 endif
 
 INCDIR = $(SRC_DIR) $(SRC_DIR)/psp $(SRC_DIR)/psp/me $(SRC_DIR)/psp/openspc++ $(SRC_DIR)/psp/adhoc $(SRC_DIR)/danzeff
@@ -102,6 +102,10 @@ endif
 
 ifdef FAT_SUPPORT
 CFLAGS+= -DFAT_SUPPORT
+endif
+
+ifdef BENCHMARK
+CFLAGS += -DBENCHMARK_BATCH
 endif
 
 CFLAGS += -DNOKERNEL
