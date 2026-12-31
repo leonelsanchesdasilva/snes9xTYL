@@ -320,7 +320,10 @@ void S9xMainLoop (void)
 	}
 
 	if (Settings.SA1)
+	{
 		MainLoop<true>();
+		S9xSA1LeaveIdleLoop();
+	}
 	else
 		MainLoop<false>();
 

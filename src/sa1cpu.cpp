@@ -56,9 +56,391 @@
 
 static void S9xSA1UpdateTimer (void);
 
+/*
+ Most of the time, the SA-1 waits in a short loop for the S-CPU to change a byte
+ in memory. When it is at the same place again at the end of a time slice, one
+ round is recorded: its instructions run as usual, but the memory they access is
+ noted. If the round ends with the state it started with, and has only written
+ what was there already, then the next rounds are the same. They are skipped until
+ one of the bytes changes, an interrupt is due or an SA-1 register is written to.
+ The cycles are counted for each instruction, so it all happens at the same time
+ as without this.
+*/
+
+#define IDLE_MAX_LENGTH		16	// instructions
+#define IDLE_MAX_BYTES		16
+#define IDLE_PROBE_CALLS	8	// time slices until another place is tried
+#define IDLE_RETRY_CALLS	32	// time slices to wait after it was no idle loop
+
+enum { IDLE_NONE, IDLE_RECORDING, IDLE_SKIPPING };
+
+struct SIdleState
+{
+	struct SSA1Registers	R;
+	struct SOpcodes			*S9xOpcodes;
+	uint8					*S9xOpLengths;
+	uint8					*PCBase;
+	uint32					ShiftedPB, ShiftedDB;
+	int32					MemSpeed, MemSpeedx2;
+	uint8					_Carry, _Zero, _Negative, _Overflow, OpenBus;
+	uint32					WaitingForInterrupt;
+};
+
+static struct
+{
+	int			Mode;
+	int			Position;			// next instruction
+	int			Length;
+	int			Bytes;
+	int32		Round;				// cycles
+	bool		Timer;				// may it raise an interrupt?
+	int32		HMax, VMax;			// where its counters wrap around
+	uint32		ProbePC;
+	int			Calls;
+	uint16		Cycles[IDLE_MAX_LENGTH];
+	uint8		Value[IDLE_MAX_BYTES];
+	const uint8	*Byte[IDLE_MAX_BYTES];
+	struct SIdleState	State[IDLE_MAX_LENGTH + 1];	// before each instruction
+}	Idle;
+
+static void IdleSaveState (struct SIdleState *s)
+{
+	memset(s, 0, sizeof(*s));
+	memcpy(&s->R, &SA1Registers, sizeof(s->R));
+	s->S9xOpcodes = SA1.S9xOpcodes;
+	s->S9xOpLengths = SA1.S9xOpLengths;
+	s->PCBase = SA1.PCBase;
+	s->ShiftedPB = SA1.ShiftedPB;
+	s->ShiftedDB = SA1.ShiftedDB;
+	s->MemSpeed = SA1.MemSpeed;
+	s->MemSpeedx2 = SA1.MemSpeedx2;
+	s->_Carry = SA1._Carry;
+	s->_Zero = SA1._Zero;
+	s->_Negative = SA1._Negative;
+	s->_Overflow = SA1._Overflow;
+	s->OpenBus = SA1OpenBus;
+	s->WaitingForInterrupt = SA1.WaitingForInterrupt;
+}
+
+// Ends the skipping or recording. Has to be called before anything else reads or
+// changes the state of the SA-1 CPU, its registers or its memory map.
+void S9xSA1LeaveIdleLoop (void)
+{
+	if (Idle.Mode == IDLE_SKIPPING)
+	{
+		const struct SIdleState	*s = &Idle.State[Idle.Position];
+
+		memcpy(&SA1Registers, &s->R, sizeof(s->R));
+		SA1.S9xOpcodes = s->S9xOpcodes;
+		SA1.S9xOpLengths = s->S9xOpLengths;
+		SA1.PCBase = s->PCBase;
+		SA1.ShiftedPB = s->ShiftedPB;
+		SA1.ShiftedDB = s->ShiftedDB;
+		SA1.MemSpeed = s->MemSpeed;
+		SA1.MemSpeedx2 = s->MemSpeedx2;
+		SA1._Carry = s->_Carry;
+		SA1._Zero = s->_Zero;
+		SA1._Negative = s->_Negative;
+		SA1._Overflow = s->_Overflow;
+		SA1OpenBus = s->OpenBus;
+		SA1.WaitingForInterrupt = s->WaitingForInterrupt;
+	}
+
+	Idle.Mode = IDLE_NONE;
+	Idle.ProbePC = ~0;
+	Idle.Calls = 0;
+}
+
+// The same without changing the state, for when it has just been replaced
+void S9xSA1ForgetIdleLoop (void)
+{
+	Idle.Mode = IDLE_NONE;
+	S9xSA1LeaveIdleLoop();
+}
+
+// Adds a byte to those that must not change. False if it already did, or if
+// there are too many.
+static bool IdleWatch (const uint8 *p)
+{
+	for (int i = 0; i < Idle.Bytes; i++)
+		if (Idle.Byte[i] == p)
+			return (Idle.Value[i] == *p);
+
+	if (Idle.Bytes == IDLE_MAX_BYTES)
+		return (false);
+
+	Idle.Byte[Idle.Bytes] = p;
+	Idle.Value[Idle.Bytes++] = *p;
+	return (true);
+}
+
+static inline bool IdleInROM (const uint8 *p)
+{
+	return (p >= Memory.ROM && p < Memory.ROM + CMemory::MAX_ROM_SIZE);
+}
+
+// Notes an access to one or two bytes. False if it may have an effect or give
+// another result next time. A byte that is written to is watched as well: if its
+// value changes, that is noticed when it is used again or at the end of the round.
+static bool IdleAccess (uint32 address, bool8 one, s9xwrap_t wrap = WRAP_NONE, bool write = false)
+{
+	for (int i = 0; i < (one ? 1 : 2); i++)
+	{
+		if (i)
+			address = (wrap == WRAP_BANK) ? ((address & 0xff0000) | ((address + 1) & 0xffff)) : address + 1;
+
+		const uint32	block = (address & 0xffffff) >> MEMMAP_SHIFT;
+		const uint8		*p = write ? SA1.WriteMap[block] : SA1.Map[block];
+
+		if (p >= (const uint8 *) CMemory::MAP_LAST)
+			p += address & 0xffff;
+		else
+		switch ((pint) p)
+		{
+			case CMemory::MAP_LOROM_SRAM:
+			case CMemory::MAP_HIROM_SRAM:
+			case CMemory::MAP_SA1RAM:
+				p = Memory.SRAM + (address & 0x3ffff);
+				break;
+
+			case CMemory::MAP_BWRAM:
+				p = SA1.BWRAM + (address & 0x1fff);
+				break;
+
+			default:
+				return (false);
+		}
+
+		if (!write && IdleInROM(p))
+			continue;
+
+		if (!IdleWatch(p))
+			return (false);
+	}
+
+	return (true);
+}
+
+static inline bool IdlePush (bool8 one)
+{
+	return (IdleAccess((Registers.S.W - (one ? 0 : 1)) & 0xffff, one, WRAP_BANK, true));
+}
+
+// Notes what the next instruction accesses. False if it can't be in an idle loop.
+static bool IdleCheckInstruction (void)
+{
+	const uint8		*code = SA1.PCBase + Registers.PCw;
+	const uint8		Op = code[0];
+	const int		length = SA1.S9xOpLengths[Op];
+
+	if ((Registers.PCw & MEMMAP_MASK) + length >= MEMMAP_BLOCK_SIZE || CheckEmulation())
+		return (false);
+
+	if (!IdleInROM(code))
+		for (int i = 0; i < length; i++)
+			if (!IdleWatch(code + i))
+				return (false);
+
+	const bool8		M = CheckMemory() != 0, X = CheckIndex() != 0;
+	const uint32	direct = (Registers.D.W + code[1]) & 0xffff;
+	const uint32	word = code[1] | (code[2] << 8);
+	const uint32	absolute = SA1.ShiftedDB + word;
+	const uint32	absolutelong = word | (code[3] << 16);
+	const uint32	indexed = (word + Registers.X.W) & 0xffff;
+
+	switch (Op)
+	{
+		// Only registers, or a jump
+		case 0x0a: case 0x4a: case 0x2a: case 0x6a: case 0x1a: case 0x3a:	// ASL LSR ROL ROR INC DEC A
+		case 0xe8: case 0xc8: case 0xca: case 0x88:							// INX INY DEX DEY
+		case 0xaa: case 0xa8: case 0x8a: case 0x98: case 0x9b: case 0xbb:	// TAX TAY TXA TYA TXY TYX
+		case 0x18: case 0x38: case 0xb8: case 0xeb: case 0xea: case 0xcb:	// CLC SEC CLV XBA NOP WAI
+		case 0x09: case 0x29: case 0x49: case 0x89: case 0xa9: case 0xc9:	// ORA AND EOR BIT LDA CMP #
+		case 0xa0: case 0xa2: case 0xc0: case 0xe0:							// LDY LDX CPY CPX #
+		case 0x10: case 0x30: case 0x50: case 0x70: case 0x90: case 0xb0:	// branches
+		case 0xd0: case 0xf0: case 0x80: case 0x82: case 0x4c:				// BNE BEQ BRA BRL JMP
+			return (true);
+
+		case 0xc2: case 0xe2:												// REP SEP
+			return (!(code[1] & IRQ));
+
+		case 0x05: case 0x24: case 0x25: case 0x45: case 0xa5: case 0xc5:	// ORA BIT AND EOR LDA CMP dp
+			return (IdleAccess(direct, M, WRAP_BANK));
+		case 0xa4: case 0xa6: case 0xc4: case 0xe4:							// LDY LDX CPY CPX dp
+			return (IdleAccess(direct, X, WRAP_BANK));
+		case 0x0d: case 0x2c: case 0x2d: case 0x4d: case 0xad: case 0xcd:	// ORA BIT AND EOR LDA CMP abs
+			return (IdleAccess(absolute, M));
+		case 0xac: case 0xae: case 0xcc: case 0xec:							// LDY LDX CPY CPX abs
+			return (IdleAccess(absolute, X));
+		case 0xbd:															// LDA abs,X
+			return (IdleAccess(absolute + Registers.X.W, M));
+		case 0xaf: case 0xcf:												// LDA CMP long
+			return (IdleAccess(absolutelong, M));
+		case 0xbf:															// LDA long,X
+			return (IdleAccess(absolutelong + Registers.X.W, M));
+
+		case 0x85: return (IdleAccess(direct, M, WRAP_BANK, true));	// STA dp
+		case 0x86: return (IdleAccess(direct, X, WRAP_BANK, true));	// STX dp
+		case 0x84: return (IdleAccess(direct, X, WRAP_BANK, true));	// STY dp
+		case 0x64: return (IdleAccess(direct, M, WRAP_BANK, true));				// STZ dp
+		case 0x8d: return (IdleAccess(absolute, M, WRAP_NONE, true));	// STA abs
+		case 0x8e: return (IdleAccess(absolute, X, WRAP_NONE, true));	// STX abs
+		case 0x8c: return (IdleAccess(absolute, X, WRAP_NONE, true));	// STY abs
+		case 0x9c: return (IdleAccess(absolute, M, WRAP_NONE, true));				// STZ abs
+
+		case 0x48: return (IdlePush(M));							// PHA
+		case 0xda: return (IdlePush(X));							// PHX
+		case 0x5a: return (IdlePush(X));							// PHY
+		case 0x68:																// PLA
+			return (IdleAccess((Registers.S.W + 1) & 0xffff, M, WRAP_BANK));
+		case 0xfa: case 0x7a:													// PLX PLY
+			return (IdleAccess((Registers.S.W + 1) & 0xffff, X, WRAP_BANK));
+		case 0x60:																// RTS
+			return (IdleAccess((Registers.S.W + 1) & 0xffff, FALSE, WRAP_BANK));
+		case 0x20:																// JSR abs
+			return (IdlePush(FALSE));
+		case 0xfc:																// JSR (abs,X)
+			return (IdlePush(FALSE) && IdleAccess(SA1.ShiftedPB | indexed, FALSE, WRAP_BANK));
+		case 0x7c:																// JMP (abs,X)
+			return (IdleAccess(SA1.ShiftedPB | indexed, FALSE, WRAP_BANK));
+		case 0x6c:																// JMP (abs)
+			return (IdleAccess(word, FALSE, WRAP_BANK));
+
+		default:
+			return (false);
+	}
+}
+
+static inline bool IdleUnchanged (void)
+{
+	for (int i = 0; i < Idle.Bytes; i++)
+		if (*Idle.Byte[i] != Idle.Value[i])
+			return (false);
+	return (true);
+}
+
+// Whether S9xSA1MainLoop would do anything else than run instructions
+static inline bool IdleInterruptDue (void)
+{
+	const uint8	control = Memory.FillRAM[0x2200], clear = Memory.FillRAM[0x220b];
+
+	if (control & (0x60 | (0x10 & ~clear)))
+		return (true);
+	return (((Memory.FillRAM[0x220a] & 0x60) | (control & 0x80)) & ~clear && !SA1CheckFlag(IRQ));
+}
+
+static inline void IdleSkip (int32 cycles)
+{
+	int32	now = SA1.Cycles;
+	int		position = Idle.Position;
+
+	while (now < cycles)
+	{
+		if (position == 0)
+			while (now + Idle.Round <= cycles)
+				now += Idle.Round;
+		if (now >= cycles)
+			break;
+
+		now += Idle.Cycles[position];
+		if (++position == Idle.Length)
+			position = 0;
+	}
+
+	SA1.Cycles = now;
+	Idle.Position = position;
+}
+
+static void IdleRecord (int32 cycles)
+{
+	while (SA1.Cycles < cycles)
+	{
+		if (Idle.Length == IDLE_MAX_LENGTH || !SA1.PCBase || !IdleCheckInstruction())
+		{
+			Idle.Mode = IDLE_NONE;
+			Idle.ProbePC = ~0;
+			Idle.Calls = -IDLE_RETRY_CALLS;
+			return;
+		}
+
+		const int32	before = SA1.Cycles;
+		const uint8	Op = SA1OpenBus = SA1.PCBase[Registers.PCw];
+
+		SA1.Cycles += SA1.MemSpeed;
+		Registers.PCw++;
+		(*SA1.S9xOpcodes[Op].S9xOpcode)();
+
+		Idle.Cycles[Idle.Length++] = SA1.Cycles - before;
+		Idle.Round += SA1.Cycles - before;
+		IdleSaveState(&Idle.State[Idle.Length]);
+
+		if (!memcmp(&Idle.State[Idle.Length], &Idle.State[0], sizeof(Idle.State[0])) && IdleUnchanged())
+		{
+			Idle.Mode = IDLE_SKIPPING;
+			Idle.Position = 0;
+			Idle.Timer = (Memory.FillRAM[0x2210] & 0x03) != 0;
+			Idle.HMax = (Memory.FillRAM[0x2210] & 0x80) ? 0x800 : Timings.H_Max_Master;
+			Idle.VMax = (Memory.FillRAM[0x2210] & 0x80) ? 0x200 : Timings.V_Max_Master;
+			IdleSkip(cycles);
+			return;
+		}
+	}
+}
+
+
+static void SA1Run (void) __attribute__((noinline));
 
 void S9xSA1MainLoop (void)
 {
+	if (Idle.Mode == IDLE_SKIPPING)
+	{
+		if (IdleUnchanged())
+		{
+			#undef CPU
+			const int32	cycles = CPU.Cycles * 3;
+			#define CPU SA1
+
+			// While the timer is off, only a write to a register can cause an
+			// interrupt, and that ends the skipping.
+			if (!Idle.Timer)
+			{
+				IdleSkip(cycles);
+
+				// As in S9xSA1UpdateTimer
+				SA1.PrevHCounter = SA1.HCounter;
+				SA1.HCounter += SA1.Cycles - SA1.PrevCycles;
+				if (SA1.HCounter >= Idle.HMax)
+				{
+					SA1.HCounter -= Idle.HMax;
+					SA1.PrevHCounter -= Idle.HMax;
+					if (++SA1.VCounter >= Idle.VMax)
+						SA1.VCounter = 0;
+				}
+
+				SA1.PrevCycles = SA1.Cycles;
+				SA1.TimerIRQLastState = FALSE;
+				return;
+			}
+
+			if (!IdleInterruptDue())
+			{
+				IdleSkip(cycles);
+				S9xSA1UpdateTimer();
+				return;
+			}
+		}
+
+		S9xSA1LeaveIdleLoop();
+	}
+
+	SA1Run();
+}
+
+static void SA1Run (void)
+{
+	if (Idle.Mode == IDLE_RECORDING && IdleInterruptDue())
+		S9xSA1LeaveIdleLoop();
+
 	if (Memory.FillRAM[0x2200] & 0x60)
 	{
 		SA1.Cycles += 6; // FIXME
@@ -129,6 +511,25 @@ void S9xSA1MainLoop (void)
 	#undef CPU
 	int cycles = CPU.Cycles * 3;
 	#define CPU SA1
+
+	if (Idle.Mode == IDLE_NONE)
+	{
+		if (Registers.PBPC == Idle.ProbePC)
+		{
+			Idle.Mode = IDLE_RECORDING;
+			Idle.Length = Idle.Bytes = Idle.Round = 0;
+			IdleSaveState(&Idle.State[0]);
+		}
+		else
+		if (++Idle.Calls >= IDLE_PROBE_CALLS)
+		{
+			Idle.Calls = 0;
+			Idle.ProbePC = Registers.PBPC;
+		}
+	}
+
+	if (Idle.Mode == IDLE_RECORDING)
+		IdleRecord(cycles);
 
 	for (; SA1.Cycles < cycles && !(Memory.FillRAM[0x2200] & 0x60);)
 	{

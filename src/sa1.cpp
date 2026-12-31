@@ -18,6 +18,8 @@ static void S9xSA1ReadVariableLengthData (bool8, bool8);
 
 void S9xSA1Init (void)
 {
+	S9xSA1ForgetIdleLoop();
+
 	SA1.Cycles = 0;
 	SA1.PrevCycles = 0;
 	SA1.Flags = 0;
@@ -108,6 +110,8 @@ static void S9xSA1SetBWRAMMemMap (uint8 val)
 
 void S9xSA1PostLoadState (void)
 {
+	S9xSA1ForgetIdleLoop();
+
 	SA1.ShiftedPB = (uint32) SA1Registers.PB << 16;
 	SA1.ShiftedDB = (uint32) SA1Registers.DB << 16;
 
@@ -244,6 +248,8 @@ uint8 S9xGetSA1 (uint32 address)
 
 void S9xSetSA1 (uint8 byte, uint32 address)
 {
+	S9xSA1LeaveIdleLoop();
+
 	switch (address)
 	{
 		case 0x2200: // SA-1 control

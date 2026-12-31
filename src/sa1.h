@@ -94,6 +94,8 @@ void S9xSetSA1 (uint8, uint32);
 void S9xSA1Init (void);
 void S9xSA1MainLoop (void);
 void S9xSA1PostLoadState (void);
+void S9xSA1LeaveIdleLoop (void);
+void S9xSA1ForgetIdleLoop (void);
 
 static inline void S9xSA1UnpackStatus (void)
 {
