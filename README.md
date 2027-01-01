@@ -2,9 +2,11 @@
 
 Super Nintendo emulator for PlayStation Portable. 
 
-This is a fork of the best SNES emulator for PSP I could find around 2022~2023, Snes9xTYL, with some additional features and fixes. In my experience, this version runs faster than the original Snes9xTYL and has better compatibility with some games, without freezing the PSP (Ogre Battle is one of them). It also has a few additional features, such as support for the PSP Media Engine, which allows for better audio performance.
+This is a fork of the best SNES emulator for PSP I could find around 2022~2023, Snes9xTYL, with some additional features and fixes. In my experience, this version runs faster than the original Snes9xTYL and has better compatibility with some games, without freezing the PSP (Ogre Battle is one of them). 
 
-Download the latest compiled commit here: [Releases](https://github.com/esmjanus/snes9xTYL/blob/mecm/Release/Releases.md)
+This version is focused on the PSP Media Engine, which allows for better audio performance, avoiding audio stuttering and lag in some games (around 1/3 of the performance is improved with this decision). I'm not focused on the PSVita here, although I might fork the project again to make it compatible with the Vita in the future.
+
+It also includes a few other features, such as homehook support, which allows you to open the emulator menu with the HOME button, and adhoc support for Wi-Fi multiplayer.
 
 ### Help and Tips
 
@@ -65,16 +67,17 @@ All savestate files, sram files & jpg snapshots will be written in the "SAVES" s
 Compiled object files and intermediate artifacts are placed in `out/`, and the packaged `EBOOT.PBP` is written to `Releases/EBOOT.PBP`.
 
 #### Targets (`makefile`)
-- **User mode (`cm` / standard)**:
-  - `make cm` — user mode with Adhoc Wi-Fi and FAT support (default in `build_psp.ps1`)
-  - `make user` — user mode without homehook or adhoc
-  - `make home` — user mode with homehook
-  - `make adhoc` — user mode with adhoc
-- **Media Engine (`me`)**:
+
+- **Media Engine (`me` / standard)**:
   - `make me` — Media Engine (`ME_SOUND`) without homehook or adhoc
   - `make mehome` — Media Engine with homehook
   - `make mehomeadhoc` — Media Engine with homehook and adhoc
   - `make mefat` — Media Engine with homehook, adhoc, and FAT support (without `BUILD_PRX`)
+- **User mode (`cm`)**, not maintained anymore:
+  - `make cm` — user mode with Adhoc Wi-Fi and FAT support (default in `build_psp.ps1`)
+  - `make user` — user mode without homehook or adhoc
+  - `make home` — user mode with homehook
+  - `make adhoc` — user mode with adhoc
 
 On Windows with WSL (`Ubuntu-22.04` + `pspdev`) and [PPSSPP](https://www.ppsspp.org/):
 
