@@ -49,7 +49,9 @@ Chrono Trigger.
 2. `sim.cpp` runs the second one and records which code runs, in frames 500 to 600
    and 800 to 900. The input is random, but always the same. It does the same
    without input in frames 340 to 400 (`intro`) and 1900 to 1960 (`demo`): the
-   lens effect of Super Mario World and the stork of Yoshi's Island are there.
+   lens effect of Super Mario World and the stork of Yoshi's Island are there. In
+   frames 1880 to 1940 (`menus`), Start and B were pressed in turns until then: the
+   PGA Tour games draw a course there, with both CPUs busy.
 3. `order.cpp` replays that through a model of the cache and moves functions
    around as long as it helps. The search is random: results differ a little
    between runs.

@@ -157,6 +157,7 @@ static void initGraphics (void)
 
 static const char	*buttons[] = { "B", "Y", "Select", "Start", "Up", "Down", "Left", "Right", "A", "X", "L", "R" };
 #define BUTTON_COUNT	12
+#define BUTTON_B		0
 #define BUTTON_START	3
 
 static void initInput (void)
@@ -169,12 +170,23 @@ static void initInput (void)
 
 // Presses Start for 20 of every 160 frames, random buttons in the others. Without
 // a seed, it presses nothing, so that intros and demos run. With a negative one,
-// it only presses Start once, at that frame, which shows title screens.
+// it only presses Start once, at that frame, which shows title screens. INPUT_MENUS
+// presses Start and B in turns, which starts a round in the PGA Tour games.
+#define INPUT_MENUS	1000
+
 static void updateInput (int frame, int seed, unsigned int &random)
 {
 	if (seed < 0)
 	{
 		S9xReportButton(BUTTON_START, frame >= -seed && frame < 10 - seed);
+		return;
+	}
+	if (seed == INPUT_MENUS)
+	{
+		bool	press = frame > 100 && frame % 50 < 6;
+
+		S9xReportButton(BUTTON_START, press && !(frame / 50 % 2));
+		S9xReportButton(BUTTON_B, press && frame / 50 % 2);
 		return;
 	}
 	if (!seed || frame % 20)
