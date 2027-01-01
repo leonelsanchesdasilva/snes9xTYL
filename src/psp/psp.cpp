@@ -1637,7 +1637,13 @@ void S9xSetPalette(){
 ////////////////////////////////////////////////////////////////////////////////////////
 //
 ////////////////////////////////////////////////////////////////////////////////////////
+#ifdef BENCHMARK_BATCH
+extern "C" int g_bench_active;
+#endif
 void S9xMessage( int type, int number, const char* message ){
+#ifdef BENCHMARK_BATCH
+	if (g_bench_active) return;
+#endif
 	msgBoxLines(message,30);
 	//S9xSetInfoString( message );
 	if ((type==-1)||(type==S9X_ERROR)) pgwaitPress();
@@ -1836,6 +1842,10 @@ unsigned int g_prof_last;
 int g_prof_cur = PROF_CPU;
 unsigned int g_prof_gu_calls;
 unsigned int g_prof_idle_cycles;
+#ifdef BENCHMARK_BATCH
+extern "C" int g_bench_active = 0;
+static int g_bench_measuring = 0;
+#endif
 
 // Start a fresh window; also keeps menu time out of the averages.
 static void prof_reset() {
@@ -2145,7 +2155,11 @@ bool8 S9xDeinitUpdate (int Width, int Height) {
 		sceKernelLibcGettimeofday(&fps_now, 0);
 		unsigned long long fps_diff = (unsigned long long)(fps_now.tv_sec - s_tvStart.tv_sec) * 1000000ULL + fps_now.tv_usec - s_tvStart.tv_usec;
 		bool redraw = !guOverlayValid();
-		if (fps_diff >= 1000000ULL && s_iFrame > 0) {
+		if (fps_diff >= 1000000ULL && s_iFrame > 0
+#ifdef BENCHMARK_BATCH
+			&& !g_bench_measuring
+#endif
+		) {
 			redraw = true;
 			// Averages over the whole window, in ms per emulated frame.
 			static const char names[PROF_COUNT + 1] = "CXDGSAVO";
@@ -3908,7 +3922,11 @@ static int init_snes_rom() {
 static void close_snes_rom(){
 	os9x_paused=*os9x_paused_ptr=1;
 	StopSoundThread();
-	if (!os9x_lowbat) prof_save();
+	if (!os9x_lowbat
+#ifdef BENCHMARK_BATCH
+		&& !g_bench_active
+#endif
+	) prof_save();
 #ifndef ME_SOUND
 	scePowerSetClockFrequency(222,222,111);
 #endif
@@ -4037,6 +4055,212 @@ static void open_snes_rom() {
 ////////////////////////////////////////////////////////////////////////////////////////
 //
 ////////////////////////////////////////////////////////////////////////////////////////
+#ifdef BENCHMARK_BATCH
+static void format_chips(char *buf, size_t sz) {
+	buf[0] = 0;
+	auto add = [&](const char *name) {
+		if (buf[0]) strncat(buf, "+", sz - strlen(buf) - 1);
+		strncat(buf, name, sz - strlen(buf) - 1);
+	};
+	if (Settings.SuperFX) add("SuperFX");
+	if (Settings.SA1) add("SA1");
+	if (Settings.SDD1) add("SDD1");
+	if (Settings.C4) add("C4");
+	if (Settings.DSP) {
+		char d[16];
+		snprintf(d, sizeof(d), "DSP%d", (int)Settings.DSP);
+		add(d);
+	}
+	if (Settings.SPC7110) add("SPC7110");
+	if (Settings.OBC1) add("OBC1");
+	if (Settings.SETA) add("SETA");
+	if (Settings.SRTC) add("SRTC");
+	if (!buf[0]) snprintf(buf, sz, "None");
+}
+
+static void csv_escape(const char *src, char *dst, size_t sz) {
+	size_t j = 0;
+	if (j + 1 < sz) dst[j++] = '"';
+	for (size_t i = 0; src[i] && j + 3 < sz; i++) {
+		unsigned char c = (unsigned char)src[i];
+		if (c < 32 || c > 126) c = ' ';
+		if (c == '"') {
+			dst[j++] = '"';
+			dst[j++] = '"';
+		} else {
+			dst[j++] = (char)c;
+		}
+	}
+	if (j + 1 < sz) dst[j++] = '"';
+	dst[j] = 0;
+}
+
+static void run_benchmark_batch() {
+	char list_path[300], res_path[300], cur_path[300], done_path[300], base_dir[256];
+	snprintf(base_dir, sizeof(base_dir), "%s", LaunchDir);
+	snprintf(list_path, sizeof(list_path), "%s/bench_list.txt", base_dir);
+	FILE *fl = fopen(list_path, "r");
+	if (!fl) return;
+
+	g_bench_active = 1;
+	snprintf(res_path, sizeof(res_path), "%s/bench_results.csv", base_dir);
+	snprintf(cur_path, sizeof(cur_path), "%s/bench_current.txt", base_dir);
+	snprintf(done_path, sizeof(done_path), "%s/bench_done.txt", base_dir);
+
+	int need_header = 1;
+	FILE *ftest = fopen(res_path, "r");
+	if (ftest) {
+		fseek(ftest, 0, SEEK_END);
+		if (ftell(ftest) > 0) need_header = 0;
+		fclose(ftest);
+	}
+
+	FILE *fr = fopen(res_path, "a");
+	if (!fr) {
+		fclose(fl);
+		return;
+	}
+	if (need_header) {
+		fprintf(fr, "filename,status,rom_name,rom_size_kb,mapper,region,chips,frames,drawn,elapsed_ms,fps,drawn_fps,total_ms,cpu_ms,gsu_ms,dma_ms,gu_ms,ge_ms,apu_ms,wait_ms,ovl_ms,slowest_ms,ge_passes,idle_pct,bg_mode\n");
+		fflush(fr);
+	}
+
+	char line[256];
+	while (fgets(line, sizeof(line), fl)) {
+		size_t len = strlen(line);
+		while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) {
+			line[--len] = 0;
+		}
+		if (len == 0) continue;
+
+		FILE *fc = fopen(cur_path, "w");
+		if (fc) {
+			fprintf(fc, "%s\n", line);
+			fclose(fc);
+		}
+
+		snprintf(rom_filename, sizeof(rom_filename), "%s/ROMS/%s", base_dir, line);
+		char *slash = strrchr(rom_filename, '/');
+		snprintf(shortrom_filename, sizeof(shortrom_filename), "%s", slash ? slash + 1 : line);
+
+		bypass_rom_settings = 1;
+		os9x_showfps = 1;
+		os9x_vsync = 0;
+		os9x_speedlimit = 0;
+		os9x_fskipvalue = 0;
+		os9x_apuenabled = 2;
+		os9x_softrendering = 3;
+		os9x_cpuclock = 333;
+
+		char esc_file[520];
+		csv_escape(line, esc_file, sizeof(esc_file));
+
+		if (init_snes_rom()) {
+			fprintf(fr, "%s,LOAD_ERROR,,,,,,,,,,,,,,,,,,,,,,,\n", esc_file);
+			fflush(fr);
+			close_snes_rom();
+			in_emu = 0;
+			continue;
+		}
+
+		os9x_showfps = 1;
+		os9x_vsync = 0;
+		os9x_speedlimit = 0;
+		os9x_fskipvalue = 0;
+		Settings.SkipFrames = 0;
+		os9x_apuenabled = 2;
+		resync_var();
+		S9xSetSoundMute(false);
+
+		// 20 warmup frames
+		for (int f = 0; f < 20; f++) {
+			(*S9x_Current_Main_Loop)();
+		}
+
+		prof_reset();
+		s_iFrame = 0;
+		s_iFrameReal = 0;
+		g_bench_measuring = 1;
+		SceKernelTimeval t0, t1;
+		sceKernelLibcGettimeofday(&t0, 0);
+
+		unsigned int bench_frames = 0;
+		unsigned long long elapsed_us = 0;
+		while (bench_frames < 120) {
+			(*S9x_Current_Main_Loop)();
+			bench_frames++;
+			sceKernelLibcGettimeofday(&t1, 0);
+			elapsed_us = (unsigned long long)(t1.tv_sec - t0.tv_sec) * 1000000ULL + t1.tv_usec - t0.tv_usec;
+			if (bench_frames >= 60 && elapsed_us >= 3000000ULL) break;
+		}
+
+		prof_enter(PROF_CPU);
+		sceKernelLibcGettimeofday(&t1, 0);
+		elapsed_us = (unsigned long long)(t1.tv_sec - t0.tv_sec) * 1000000ULL + t1.tv_usec - t0.tv_usec;
+		g_bench_measuring = 0;
+
+		if (elapsed_us == 0) elapsed_us = 1;
+		double fps = (double)bench_frames * 1000000.0 / (double)elapsed_us;
+		double drawn_fps = (double)s_iFrameReal * 1000000.0 / (double)elapsed_us;
+		double total_ms = (double)elapsed_us / (1000.0 * (double)bench_frames);
+		double b_ms[PROF_COUNT];
+		for (int b = 0; b < PROF_COUNT; b++) {
+			b_ms[b] = (double)g_prof_us[b] / (1000.0 * (double)bench_frames);
+		}
+		double slowest_ms = (double)prof_log_get_slowest_total() / 1000.0;
+		double ge_passes = (double)g_prof_gu_calls / (double)bench_frames;
+		double idle_pct = (double)g_prof_idle_cycles * 100.0 /
+			((double)bench_frames * (double)Timings.H_Max_Master * (double)Timings.V_Max_Master);
+		if (idle_pct > 100.0) idle_pct = 100.0;
+
+		char esc_rom[128], chips[128];
+		csv_escape(Memory.ROMName, esc_rom, sizeof(esc_rom));
+		format_chips(chips, sizeof(chips));
+
+		fprintf(fr,
+			"%s,OK,%s,%u,%s,%s,%s,%u,%d,%.2f,%.2f,%.2f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.2f,%.1f,%d\n",
+			esc_file,
+			esc_rom,
+			(unsigned int)(Memory.CalculatedSize / 1024),
+			Memory.HiROM ? "HiROM" : "LoROM",
+			Settings.PAL ? "PAL" : "NTSC",
+			chips,
+			bench_frames,
+			s_iFrameReal,
+			(double)elapsed_us / 1000.0,
+			fps,
+			drawn_fps,
+			total_ms,
+			b_ms[PROF_CPU],
+			b_ms[PROF_GSU],
+			b_ms[PROF_DMA],
+			b_ms[PROF_GU],
+			b_ms[PROF_GE],
+			b_ms[PROF_APU],
+			b_ms[PROF_WAIT],
+			b_ms[PROF_OVERLAY],
+			slowest_ms,
+			ge_passes,
+			idle_pct,
+			(int)PPU.BGMode);
+		fflush(fr);
+
+		close_snes_rom();
+		in_emu = 0;
+	}
+
+	fclose(fr);
+	fclose(fl);
+
+	FILE *fd = fopen(done_path, "w");
+	if (fd) {
+		fprintf(fd, "DONE\n");
+		fclose(fd);
+	}
+	sceKernelExitGame();
+}
+#endif
+
 static int user_main(SceSize args, void* argp) {
 #ifdef GFX_TILE_ME
 	ME_GFX->count=0;
@@ -4045,6 +4269,10 @@ static int user_main(SceSize args, void* argp) {
 
 	initvar_withdefault();
 	load_settings();
+
+#ifdef BENCHMARK_BATCH
+	run_benchmark_batch();
+#endif
 
 	//OSK
 	if (os9x_osk) danzeff_load16(LaunchDir);

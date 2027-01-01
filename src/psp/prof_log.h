@@ -25,6 +25,9 @@ void prof_log_second(unsigned int us, unsigned int frames, unsigned int drawn,
 /* Appends the records to the file and forgets them. "title" is the first line. */
 void prof_log_save(const char *path, const char *title);
 
+/* Returns the slowest frame work time (in microseconds) since last restart. */
+unsigned int prof_log_get_slowest_total(void);
+
 #ifdef __cplusplus
 }
 #endif

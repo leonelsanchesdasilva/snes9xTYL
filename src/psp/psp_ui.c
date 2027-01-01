@@ -20,7 +20,14 @@ extern const char *os9x_btn_negative_str;
 ////////////////////////////////////////////////////////////////////////////////////////
 // Message box
 ////////////////////////////////////////////////////////////////////////////////////////
+#ifdef BENCHMARK_BATCH
+extern int g_bench_active;
+#endif
+
 void msgBox(const char *msg,int delay_vblank) {
+#ifdef BENCHMARK_BATCH
+	if (g_bench_active) return;
+#endif
 	int len;
 	char str[60];
 	
@@ -49,6 +56,9 @@ void msgBox(const char *msg,int delay_vblank) {
 // Multiple lines message box
 ////////////////////////////////////////////////////////////////////////////////////////
 int msgBoxLines(const char *msg,int delay_vblank) {
+#ifdef BENCHMARK_BATCH
+	if (g_bench_active) return 0;
+#endif
 	int len,width;
 	unsigned char c;
 	char str[256];

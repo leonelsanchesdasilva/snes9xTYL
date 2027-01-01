@@ -33,6 +33,11 @@ static unsigned short limit(unsigned int value)
 	return value>65535 ? 65535 : value;
 }
 
+unsigned int prof_log_get_slowest_total(void)
+{
+	return slowest_total;
+}
+
 void prof_log_restart(void)
 {
 	memset(last_us,0,sizeof(last_us));
