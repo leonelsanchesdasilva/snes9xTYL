@@ -54,6 +54,9 @@ void S9xSkipToNextEvent (void)
 // too, until a byte changes or an interrupt is due. Only whole rounds are skipped,
 // and the last one before that point runs as usual.
 //
+// With the SA-1, the main CPU mostly polls memory that both CPUs share. The other CPU
+// can change that at any time, so these loops are only skipped while it waits as well.
+//
 // Loops that only count a register down are skipped in the same way.
 
 #define IDLE_LOOPS			8		// remembered, by address
@@ -72,10 +75,12 @@ struct SIdleLoop
 	uint8		Polled;
 	bool8		PollsHardware;		// $4210-$4212
 	bool8		PollsGSU;
+	bool8		PollsSA1;			// memory shared with the SA-1
 	bool8		InROM;
 	bool8		Indexed;			// the polled addresses depend on X or Y
 	uint8		DB;
 	uint16		P, A, X, Y, D;		// when the last round ended
+	const uint8	*BWRAM;				// for PollsSA1, the bank at $6000
 	uint32		Flags;
 	int32		Cycles;
 	int32		V_Counter;
@@ -102,6 +107,42 @@ void S9xForgetIdleLoops (void)
 		IdleBusy[i] = NULL;
 }
 
+static bool IdleWatch (struct SIdleLoop *loop, const uint8 *p)
+{
+	if (loop->Polled == IDLE_MAX_POLLED)
+		return (false);
+	loop->Address[loop->Polled] = p;
+	loop->Value[loop->Polled++] = *p;
+	return (true);
+}
+
+// The same for a byte that the SA-1 can change
+static bool IdlePollSA1 (struct SIdleLoop *loop, uint32 address)
+{
+	const uint32	offset = address & 0xffff;
+	const uint8		*p = Memory.Map[(address & 0xffffff) >> MEMMAP_SHIFT];
+
+	loop->PollsSA1 = TRUE;
+
+	if (!(address & 0x400000) && offset == 0x2300)		// flags for the main CPU
+		return (IdleWatch(loop, Memory.FillRAM + 0x2209) && IdleWatch(loop, Memory.FillRAM + 0x2300));
+
+	if (p == (const uint8 *) CMemory::MAP_BWRAM)
+		p = Memory.BWRAM + ((address & 0x7fff) - 0x6000);
+	else
+	if (p < (const uint8 *) CMemory::MAP_LAST)
+		return (false);
+	else
+	{
+		p += offset;
+		if (!(p >= Memory.FillRAM + 0x3000 && p < Memory.FillRAM + 0x3800) &&
+			!(p >= Memory.SRAM && p < Memory.SRAM + Memory.SRAM_SIZE))
+			return (false);
+	}
+
+	return (IdleWatch(loop, p));
+}
+
 // Adds the bytes at an address to those the loop polls. False if anything but the
 // CPU itself, DMA or an H-event can change them, or if reading has other effects.
 static bool IdlePoll (struct SIdleLoop *loop, uint32 address, bool word)
@@ -113,6 +154,13 @@ static bool IdlePoll (struct SIdleLoop *loop, uint32 address, bool word)
 
 		if (bank == 0x7e || bank == 0x7f)
 			p = Memory.RAM + (address & 0x1ffff);
+		else
+		if (Settings.SA1 && ((bank & 0x40) || offset == 0x2300 || (offset >> 12) == 3 || (offset >> 13) == 3))
+		{
+			if (!IdlePollSA1(loop, address))
+				return (false);
+			continue;
+		}
 		else
 		if (bank & 0x40)
 			return (false);
@@ -134,10 +182,8 @@ static bool IdlePoll (struct SIdleLoop *loop, uint32 address, bool word)
 		else
 			return (false);
 
-		if (loop->Polled == IDLE_MAX_POLLED)
+		if (!IdleWatch(loop, p))
 			return (false);
-		loop->Address[loop->Polled] = p;
-		loop->Value[loop->Polled++] = *p;
 	}
 
 	return (true);
@@ -156,6 +202,8 @@ static uint8 IdleScan (struct SIdleLoop *loop, const uint8 *body)
 	loop->Polled = 0;
 	loop->PollsHardware = FALSE;
 	loop->PollsGSU = FALSE;
+	loop->PollsSA1 = FALSE;
+	loop->BWRAM = Memory.BWRAM;
 	loop->Indexed = FALSE;
 
 	if (loop->Length == 1 && (*body == 0xca || *body == 0x88 || *body == 0x3a))	// DEX DEY DEC A
@@ -309,6 +357,11 @@ static int32 IdleSkip (const struct SIdleLoop *loop, int32 limit)
 	// Saves a division for each event. Exact, as an event is never more than a line away.
 	const uint32	inverse = (1 << 22) / round + 1;
 	int32			skipped = 0;
+	// Then only an event can end the waiting of either CPU
+	const bool		bothWait = Settings.SA1 && S9xSA1IsWaiting();
+
+	if (loop->PollsSA1 && !bothWait)
+		return (0);
 
 	while (skipped < limit && !IdleInterruptDue())
 	{
@@ -321,6 +374,12 @@ static int32 IdleSkip (const struct SIdleLoop *loop, int32 limit)
 		CPU.Cycles += rounds * round;
 		skipped += rounds;
 
+		if (bothWait && rounds)
+		{
+			SA1Wait.Until = CPU.Cycles * 3;
+			SA1Wait.Pending = TRUE;
+		}
+
 		// The next round reaches the event, or the IRQ timer. The event, or another
 		// one right after it, can take time as well: HDMA up to a line.
 		const int32	margin = CPU.WhichEvent == HC_RENDER_EVENT || CPU.WhichEvent == HC_WRAM_REFRESH_EVENT ?
@@ -329,14 +388,24 @@ static int32 IdleSkip (const struct SIdleLoop *loop, int32 limit)
 		if (skipped == limit || CPU.Cycles + round + margin >= Timings.NextIRQTimer || !IdleEventHarmless(loop))
 			break;
 
+		// The counters of the SA-1 depend on when its time is added up before this event
+		if (bothWait && CPU.WhichEvent == HC_HCOUNTER_MAX_EVENT)
+			break;
+
 		CPU.Cycles += round;
 		skipped++;
 		while (CPU.Cycles >= CPU.NextEvent)
 			S9xDoHEventProcessing();
 
-		// With the SA-1, the other CPU has to keep up
-		if (Settings.SA1 || !IdleUnchanged(loop))
+		// While the SA-1 runs, it has to keep up
+		if (!IdleUnchanged(loop) || (Settings.SA1 && !(bothWait && S9xSA1IsWaiting())))
 			break;
+
+		if (bothWait)
+		{
+			SA1Wait.Until = CPU.Cycles * 3;
+			SA1Wait.Pending = TRUE;
+		}
 	}
 
 #ifdef __PSP__
@@ -362,6 +431,7 @@ static void IdleCheck (uint16 target, int jumpLength)
 
 	if (loop->End == end && loop->Target == target && loop->P == P && loop->D == Registers.D.W && loop->DB == Registers.DB &&
 		(!loop->Indexed || (loop->X == Registers.X.W && loop->Y == Registers.Y.W)) &&
+		(!loop->PollsSA1 || loop->BWRAM == Memory.BWRAM) &&
 		(loop->InROM || !memcmp(loop->Code, body, loop->Length)))
 	{
 		// Has nothing else happened since the last round?

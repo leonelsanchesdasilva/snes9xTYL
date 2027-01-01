@@ -134,6 +134,19 @@ static inline bool S9xSA1StillWaiting (int32 cycles)
 	return (true);
 }
 
+// Will the SA-1 go on waiting until the main CPU, DMA or an event changes a byte?
+static inline bool S9xSA1IsWaiting (void)
+{
+	if (!SA1Wait.Active)
+		return (false);
+
+	for (int i = 0; i < SA1Wait.Bytes; i++)
+		if (*SA1Wait.Byte[i] != SA1Wait.Value[i])
+			return (false);
+
+	return (true);
+}
+
 static inline void S9xSA1UnpackStatus (void)
 {
 	SA1._Zero = (SA1Registers.PL & Zero) == 0;
