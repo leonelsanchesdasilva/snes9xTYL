@@ -47,15 +47,16 @@ void S9xSkipToNextEvent (void)
 // Skips the rounds of loops that wait for something, without changing the timing.
 //
 // S9xCheckIdleLoop is called on taken short jumps backwards. A loop is accepted
-// if it has no other jump, only polls work RAM, $4210-$4212 or the SuperFX status,
+// if other jumps in it only leave it, it only polls work RAM, $4210-$4212 or the SuperFX status,
 // and gives the same result when it runs again with the same memory: registers are
 // loaded in the loop before they are used, or never change in it. When a round ends
 // with the same registers and polled bytes as the one before, the next rounds do so
 // too, until a byte changes or an interrupt is due. Only whole rounds are skipped,
 // and the last one before that point runs as usual.
 //
-// With the SA-1, the main CPU mostly polls memory that both CPUs share. The other CPU
-// can change that at any time, so these loops are only skipped while it waits as well.
+// With the SA-1, the main CPU mostly polls memory that both CPUs share. While the SA-1
+// waits as well, only an event can change that. Else, the SA-1 runs up to the next event
+// first, or until it does something that the main CPU may notice.
 //
 // Loops that only count a register down are skipped in the same way.
 
@@ -72,6 +73,7 @@ struct SIdleLoop
 	uint16		Target;
 	uint8		Kind;
 	uint8		Length;				// without the jump
+	uint8		Instructions;		// in a round
 	uint8		Polled;
 	bool8		PollsHardware;		// $4210-$4212
 	bool8		PollsGSU;
@@ -193,9 +195,11 @@ static uint8 IdleScan (struct SIdleLoop *loop, const uint8 *body)
 {
 	enum { A = 1, X = 2, Y = 4 };
 
-	const uint8	*end = body + loop->Length;
+	const uint8	*start = body, *end = body + loop->Length;
+	const uint8	*next = CPU.PCBase + Registers.PCw;		// after the jump
 	const uint8	*cleared[2];
 	int			clears = 0;
+	int			count = 1;
 	int			used = 0, loaded = 0;	// registers
 	bool		M = CheckMemory() != 0, I = CheckIndex() != 0;
 
@@ -205,6 +209,7 @@ static uint8 IdleScan (struct SIdleLoop *loop, const uint8 *body)
 	loop->PollsSA1 = FALSE;
 	loop->BWRAM = Memory.BWRAM;
 	loop->Indexed = FALSE;
+	loop->Instructions = 2;
 
 	if (loop->Length == 1 && (*body == 0xca || *body == 0x88 || *body == 0x3a))	// DEX DEY DEC A
 		return (*end == 0xd0 ? IDLE_DELAY : IDLE_REJECTED);						// BNE
@@ -277,6 +282,29 @@ static uint8 IdleScan (struct SIdleLoop *loop, const uint8 *body)
 				poll = false;
 				break;
 
+			case 0x10: case 0x30: case 0x50: case 0x70:									// BPL BMI BVC BVS
+			case 0x90: case 0xb0: case 0xd0: case 0xf0:									// BCC BCS BNE BEQ
+			{
+				// A round that starts like the last one takes the same way, which
+				// was the one that stays in the loop.
+				const uint8	*to = body + 2 + (int8) body[1];
+
+				poll = false;
+				if (to < start || to >= next)
+					length = 2;
+				else
+				if (to == body + 5 && to <= end && body[2] == 0x82)						// over a BRL
+				{
+					to += (int16) (body[3] | (body[4] << 8));
+					if (to >= start && to < next)
+						return (IDLE_REJECTED);
+					length = 5;
+				}
+				else
+					return (IDLE_REJECTED);
+				break;
+			}
+
 			default:
 				return (IDLE_REJECTED);
 		}
@@ -298,8 +326,10 @@ static uint8 IdleScan (struct SIdleLoop *loop, const uint8 *body)
 			return (IDLE_REJECTED);
 
 		body += length;
+		count++;
 	}
 
+	loop->Instructions = count;
 	if (body != end)
 		return (IDLE_REJECTED);
 
@@ -360,9 +390,6 @@ static int32 IdleSkip (const struct SIdleLoop *loop, int32 limit)
 	// Then only an event can end the waiting of either CPU
 	const bool		bothWait = Settings.SA1 && S9xSA1IsWaiting();
 
-	if (loop->PollsSA1 && !bothWait)
-		return (0);
-
 	while (skipped < limit && !IdleInterruptDue())
 	{
 		const int32	last = (CPU.NextEvent < Timings.NextIRQTimer ? CPU.NextEvent : Timings.NextIRQTimer) - 1;
@@ -371,6 +398,29 @@ static int32 IdleSkip (const struct SIdleLoop *loop, int32 limit)
 		rounds = rounds >= round ? (int32) ((rounds * inverse) >> 22) : 0;
 		if (rounds > limit - skipped)
 			rounds = limit - skipped;
+
+		if (Settings.SA1 && !bothWait)
+		{
+			if (!rounds)
+				break;
+
+			if (S9xSA1IsStopped())
+				S9xSA1PassStopped(rounds * loop->Instructions);
+			else
+			{
+				if (!S9xSA1RunAhead((CPU.Cycles + rounds * round) * 3, loop->Address, loop->Value, loop->PollsSA1 ? loop->Polled : 0))
+					break;
+
+				// Go on with the round in which the main CPU gets to that point
+				if (SA1Ahead.Pending)
+					rounds = SA1Ahead.At > CPU.Cycles * 3 ? (SA1Ahead.At / 3 - CPU.Cycles) / round : 0;
+			}
+
+			CPU.Cycles += rounds * round;
+			skipped += rounds;
+			break;
+		}
+
 		CPU.Cycles += rounds * round;
 		skipped += rounds;
 
@@ -397,8 +447,7 @@ static int32 IdleSkip (const struct SIdleLoop *loop, int32 limit)
 		while (CPU.Cycles >= CPU.NextEvent)
 			S9xDoHEventProcessing();
 
-		// While the SA-1 runs, it has to keep up
-		if (!IdleUnchanged(loop) || (Settings.SA1 && !(bothWait && S9xSA1IsWaiting())))
+		if (!IdleUnchanged(loop) || (bothWait && !S9xSA1IsWaiting()))
 			break;
 
 		if (bothWait)

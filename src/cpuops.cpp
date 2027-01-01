@@ -1429,8 +1429,10 @@ bOP(70Slow, RelativeSlow,  CheckOverflow(), 0, CheckEmulation())
 // BRL
 static void Op82 (void)
 {
-	S9xSetPCBase(ICPU.ShiftedPB + RelativeLong(JUMP));
+	uint16	target = RelativeLong(JUMP);
 	AddCycles(ONE_CYCLE);
+	CHECK_IDLE_LOOP(target, 3);
+	S9xSetPCBase(ICPU.ShiftedPB + target);
 }
 
 static void Op82Slow (void)

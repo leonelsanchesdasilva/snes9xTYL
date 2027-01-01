@@ -120,6 +120,34 @@ struct SSA1Wait
 // in the PSP's data cache, they must not take the place of each other.
 extern struct SSA1Wait		SA1Wait S9X_NEAR;
 
+// While the main CPU only waits, the SA-1 can run up to the next event at once. If it
+// does something that the main CPU may notice, it stops, and that is held back until
+// the main CPU gets there.
+#define SA1_AHEAD_MAX_BYTES	6
+
+struct SSA1Ahead
+{
+	bool8		Stop;				// set by writes to the registers of the SA-1
+	bool8		Running;			// the H counter needs S9xSA1PassTime first
+	bool8		Pending;			// is anything held back?
+	bool8		IRQExternal;
+	int32		At;					// when that instruction started, in SA-1 cycles
+	int32		Bytes;
+	uint8		Value[SA1_AHEAD_MAX_BYTES];
+	uint8		*Byte[SA1_AHEAD_MAX_BYTES];
+};
+
+extern struct SSA1Ahead		SA1Ahead;
+
+bool S9xSA1RunAhead (int32 cycles, const uint8 *const *watched, const uint8 *values, int count);
+void S9xSA1PassStopped (int32 calls);
+void S9xSA1PassTime (void);
+
+static inline bool S9xSA1IsStopped (void)
+{
+	return ((Memory.FillRAM[0x2200] & 0x60) != 0);
+}
+
 static inline bool S9xSA1StillWaiting (int32 cycles)
 {
 	if (!SA1Wait.Active || (uint32) (cycles - SA1Wait.Until) >= SA1_WAIT_MAX_STEP)

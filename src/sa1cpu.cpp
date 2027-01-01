@@ -100,7 +100,8 @@ static struct
 	struct SIdleState	State[IDLE_MAX_LENGTH + 1];	// before each instruction
 }	Idle;
 
-struct SSA1Wait	SA1Wait;
+struct SSA1Wait		SA1Wait;
+struct SSA1Ahead	SA1Ahead;
 
 static void IdleSaveState (struct SIdleState *s)
 {
@@ -158,6 +159,7 @@ void S9xSA1ForgetIdleLoop (void)
 {
 	Idle.Mode = IDLE_NONE;
 	SA1Wait.Pending = FALSE;
+	SA1Ahead.Pending = FALSE;
 	S9xSA1LeaveIdleLoop();
 }
 
@@ -224,6 +226,21 @@ static bool IdleAccess (uint32 address, bool8 one, s9xwrap_t wrap = WRAP_NONE, b
 	return (true);
 }
 
+// The same through a pointer in the direct page
+static bool IdleAccessIndirect (uint32 direct, bool isLong, uint16 index, bool8 one)
+{
+	if (!IdleAccess(direct, FALSE, WRAP_BANK) || (isLong && !IdleAccess((direct + 2) & 0xffff, TRUE)))
+		return (false);
+
+	// It is in plain memory, so reading it only takes time
+	const int32	cycles = SA1.Cycles;
+	uint32		address = S9xSA1GetWord(direct, WRAP_BANK);
+
+	address |= isLong ? S9xSA1GetByte((direct + 2) & 0xffff) << 16 : SA1.ShiftedDB;
+	SA1.Cycles = cycles;
+	return (IdleAccess(address + index, one));
+}
+
 static inline bool IdlePush (bool8 one)
 {
 	return (IdleAccess((Registers.S.W - (one ? 0 : 1)) & 0xffff, one, WRAP_BANK, true));
@@ -281,6 +298,12 @@ static bool IdleCheckInstruction (void)
 			return (IdleAccess(absolutelong, M));
 		case 0xbf:															// LDA long,X
 			return (IdleAccess(absolutelong + Registers.X.W, M));
+		case 0xb2: case 0xd2:												// LDA CMP (dp)
+			return (IdleAccessIndirect(direct, false, 0, M));
+		case 0xa7: case 0xc7:												// LDA CMP [dp]
+			return (IdleAccessIndirect(direct, true, 0, M));
+		case 0xb7: case 0xd7:												// LDA CMP [dp],Y
+			return (IdleAccessIndirect(direct, true, Registers.Y.W, M));
 
 		case 0x85: return (IdleAccess(direct, M, WRAP_BANK, true));	// STA dp
 		case 0x86: return (IdleAccess(direct, X, WRAP_BANK, true));	// STX dp
@@ -354,6 +377,15 @@ static inline void IdleSkip (int32 cycles)
 	Idle.Position = position;
 }
 
+static void PassTime (int32 hMax, int32 vMax);
+
+void S9xSA1PassTime (void)
+{
+	const bool	linear = (Memory.FillRAM[0x2210] & 0x80) != 0;
+
+	PassTime(linear ? 0x800 : Timings.H_Max_Master, linear ? 0x200 : Timings.V_Max_Master);
+}
+
 // Adds up the time for which S9xSA1StillWaiting was true. Several small steps of
 // the H counter have the same result as a large one.
 void S9xSA1CatchUp (void)
@@ -363,13 +395,17 @@ void S9xSA1CatchUp (void)
 	SA1Wait.Pending = FALSE;
 
 	IdleSkip(SA1Wait.Until);
+	PassTime(Idle.HMax, Idle.VMax);
+}
 
+static void PassTime (int32 hMax, int32 vMax)
+{
 	int32	h = SA1.HCounter + SA1.Cycles - SA1.PrevCycles;
 
-	while (h >= Idle.HMax)
+	while (h >= hMax)
 	{
-		h -= Idle.HMax;
-		if (++SA1.VCounter >= Idle.VMax)
+		h -= hMax;
+		if (++SA1.VCounter >= vMax)
 			SA1.VCounter = 0;
 	}
 
@@ -413,11 +449,15 @@ static void IdleRecord (int32 cycles)
 	}
 }
 
-
 static void SA1Run (void) __attribute__((noinline));
+static void SA1Execute (int32 cycles);
+static bool AheadDeliver (void) __attribute__((noinline));
 
 void S9xSA1MainLoop (void)
 {
+	if (SA1Ahead.Pending && AheadDeliver())
+		return;
+
 	S9xSA1CatchUp();
 
 	if (Idle.Mode == IDLE_SKIPPING)
@@ -562,41 +602,136 @@ static void SA1Run (void)
 	if (Idle.Mode == IDLE_RECORDING)
 		IdleRecord(cycles);
 
-	for (; SA1.Cycles < cycles && !(Memory.FillRAM[0x2200] & 0x60);)
+	SA1Execute(cycles);
+	S9xSA1UpdateTimer();
+}
+
+static inline void SA1Step (void) __attribute__((always_inline));
+
+static inline void SA1Step (void)
+{
+#ifdef DEBUGGER
+	if (SA1.Flags & TRACE_FLAG)
+		S9xSA1Trace();
+#endif
+
+	uint8				Op;
+	struct SOpcodes	*Opcodes;
+
+	if (SA1.PCBase)
 	{
-	#ifdef DEBUGGER
-		if (SA1.Flags & TRACE_FLAG)
-			S9xSA1Trace();
-	#endif
-
-		uint8				Op;
-		struct SOpcodes	*Opcodes;
-
-		if (SA1.PCBase)
-		{
-			SA1OpenBus = Op = SA1.PCBase[Registers.PCw];
-			Opcodes = SA1.S9xOpcodes;
-			SA1.Cycles += SA1.MemSpeed;
-		}
-		else
-		{
-			Op = S9xSA1GetByte(Registers.PBPC);
-			Opcodes = S9xOpcodesSlow;
-		}
-
-		if ((SA1Registers.PCw & MEMMAP_MASK) + SA1.S9xOpLengths[Op] >= MEMMAP_BLOCK_SIZE)
-		{
-			uint32	oldPC = SA1Registers.PBPC;
-			S9xSA1SetPCBase(SA1Registers.PBPC);
-			SA1Registers.PBPC = oldPC;
-			Opcodes = S9xSA1OpcodesSlow;
-		}
-
-		Registers.PCw++;
-		(*Opcodes[Op].S9xOpcode)();
+		SA1OpenBus = Op = SA1.PCBase[Registers.PCw];
+		Opcodes = SA1.S9xOpcodes;
+		SA1.Cycles += SA1.MemSpeed;
+	}
+	else
+	{
+		Op = S9xSA1GetByte(Registers.PBPC);
+		Opcodes = S9xOpcodesSlow;
 	}
 
+	if ((SA1Registers.PCw & MEMMAP_MASK) + SA1.S9xOpLengths[Op] >= MEMMAP_BLOCK_SIZE)
+	{
+		uint32	oldPC = SA1Registers.PBPC;
+		S9xSA1SetPCBase(SA1Registers.PBPC);
+		SA1Registers.PBPC = oldPC;
+		Opcodes = S9xSA1OpcodesSlow;
+	}
+
+	Registers.PCw++;
+	(*Opcodes[Op].S9xOpcode)();
+}
+
+static void SA1Execute (int32 cycles)
+{
+	while (SA1.Cycles < cycles && !(Memory.FillRAM[0x2200] & 0x60))
+		SA1Step();
+}
+
+// Runs the SA-1 up to the given time, while the main CPU does nothing but to read the
+// watched bytes. Returns false if that is not possible now. SA1Ahead.Pending is set if
+// it had to stop, at SA1Ahead.At. What changed is undone until AheadDeliver.
+bool S9xSA1RunAhead (int32 cycles, const uint8 *const *watched, const uint8 *values, int count)
+{
+	const uint8	control = Memory.FillRAM[0x2200];
+
+	// Interrupts depend on when S9xSA1MainLoop is called
+	if (SA1Ahead.Pending || Idle.Mode != IDLE_NONE || (Memory.FillRAM[0x2210] & 0x03) || (control & 0x60) ||
+		((Memory.FillRAM[0x220a] & 0x60) | (control & 0x90)) & ~Memory.FillRAM[0x220b])
+		return (false);
+
+	#undef CPU
+	const bool8	irq = CPU.IRQExternal;
+	#define CPU SA1
+
+	int32		at = 0;
+	bool		stop = false;
+
+	SA1Ahead.Stop = FALSE;
+	SA1Ahead.Running = TRUE;
+
+	while (SA1.Cycles < cycles && !stop)
+	{
+		at = SA1.Cycles;
+		SA1Step();
+		stop = SA1Ahead.Stop;
+		for (int i = 0; i < count; i++)
+			stop |= *watched[i] != values[i];
+	}
+
+	SA1Ahead.Running = FALSE;
+	S9xSA1PassTime();
+	SA1.TimerIRQLastState = FALSE;
+
+	if (stop)
+	{
+		SA1Ahead.Pending = TRUE;
+		SA1Ahead.At = at;
+		SA1Ahead.Bytes = count;
+		for (int i = 0; i < count; i++)
+		{
+			SA1Ahead.Byte[i] = (uint8 *) watched[i];
+			SA1Ahead.Value[i] = *watched[i];
+		}
+		for (int i = 0; i < count; i++)
+			*SA1Ahead.Byte[i] = values[i];
+
+		#undef CPU
+		SA1Ahead.IRQExternal = CPU.IRQExternal;
+		CPU.IRQExternal = irq;
+		#define CPU SA1
+	}
+
+	return (true);
+}
+
+// Is the main CPU still before the point where the SA-1 stopped?
+static bool AheadDeliver (void)
+{
+	#undef CPU
+	const int32	cycles = CPU.Cycles * 3;
+
+	if (cycles <= SA1Ahead.At)
+		return (true);
+
+	SA1Ahead.Pending = FALSE;
+	for (int i = 0; i < SA1Ahead.Bytes; i++)
+		*SA1Ahead.Byte[i] = SA1Ahead.Value[i];
+	CPU.IRQExternal = SA1Ahead.IRQExternal;
+	#define CPU SA1
+
+	// The rest of this time slice. An interrupt has to wait for the next one.
+	SA1Execute(cycles);
 	S9xSA1UpdateTimer();
+	return (true);
+}
+
+// The stopped SA-1 takes 6 cycles for each call of S9xSA1MainLoop
+void S9xSA1PassStopped (int32 calls)
+{
+	S9xSA1LeaveIdleLoop();
+	SA1.Cycles += calls * 6;
+	S9xSA1PassTime();
 }
 
 static void S9xSA1UpdateTimer (void) // FIXME

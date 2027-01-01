@@ -193,6 +193,8 @@ uint8 S9xGetSA1 (uint32 address)
 
 		case 0x2302: // H counter (L)
 			S9xSA1CatchUp();
+			if (SA1Ahead.Running)
+				S9xSA1PassTime();
 			SA1.HTimerIRQPos = SA1.HCounter / ONE_DOT_CYCLE;
 			SA1.VTimerIRQPos = SA1.VCounter;
 			return ((uint8)  SA1.HTimerIRQPos);
@@ -250,6 +252,10 @@ uint8 S9xGetSA1 (uint32 address)
 void S9xSetSA1 (uint8 byte, uint32 address)
 {
 	S9xSA1LeaveIdleLoop();
+
+	// Not for the bitmap registers and arithmetic
+	if (address < 0x2240)
+		SA1Ahead.Stop = TRUE;
 
 	switch (address)
 	{
@@ -399,6 +405,8 @@ void S9xSetSA1 (uint8 byte, uint32 address)
 			break;
 
 		case 0x2211: // SA-1 timer reset
+			if (SA1Ahead.Running)
+				S9xSA1PassTime();
 			SA1.HCounter = 0;
 			SA1.VCounter = 0;
 			break;
