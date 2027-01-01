@@ -9,6 +9,9 @@
  * Writes to $2123-$2132 are additionally queued and applied when the next line
  * is rendered. Only the value in force at that point is visible, so a register
  * that is changed and restored within a line causes neither flush nor split.
+ *
+ * Layers that are switched on or off are treated like ones that a window hides.
+ * Palette changes also only close a segment: each one knows its palette.
  */
 #ifndef _RASTER_PSP_H_
 #define _RASTER_PSP_H_
@@ -30,11 +33,17 @@ struct RasterSegment
 	uint16	Backdrop;				// colour 0
 	uint16	Fixed;					// $2132 colour, after brightness
 	int		Clip;					// index into RasterClips
+	int		Palette;				// see S9xRasterPalette
 };
 
 extern struct RasterSegment	RasterSegments[];
 extern struct RasterClip		RasterClips[];
 extern int					RasterSegmentCount;
+
+// $212C and $212D: layers that are on in at least one segment.
+extern uint8				RasterMainLayers, RasterSubLayers;
+
+#define RASTER_PALETTES	16
 
 // Closes the segment that ends at the last rendered line, using the current
 // register state. Call before changing that state.
@@ -42,6 +51,16 @@ void S9xRasterSplit (void);
 
 // Forgets all segments; the next one starts at IPPU.CurrentLine.
 void S9xRasterRestart (void);
+
+// Closes the segment if its lines need the old palette. Call before changing a
+// colour other than 0, which is only used for the backdrop.
+void S9xRasterPaletteChange (int colour);
+
+// The 256 colours of a segment.
+const uint16 *S9xRasterPalette (int palette);
+
+// Whether two palettes have the same colours from "first" to "last". b >= a.
+bool8 S9xRasterSamePalette (int a, int b, int first, int last);
 
 // Queues a write to $2123-$2132.
 void S9xRasterQueue (uint8 Byte, uint16 Address);

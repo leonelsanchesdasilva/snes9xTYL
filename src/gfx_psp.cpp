@@ -291,6 +291,29 @@ static void pspLoadClut(const uint16 *colors) {
 	sceGuClutLoad(256/16,clut);
 }
 
+// last_palette is the one the GE has: a number for S9xRasterPalette, or
+#define PALETTE_DIRECT RASTER_PALETTES
+#define PALETTE_OTHER  -1
+
+static int run_palette;					//of the current lines
+static u16 *palette_cluts[RASTER_PALETTES+1];	//those already in this list
+
+static void pspSelectPalette(bool direct) {
+	int palette=direct ? PALETTE_DIRECT : run_palette;
+	if (last_palette==palette) return;
+	last_palette=palette;
+
+	if (palette_cluts[palette]) {
+		if (ge_list_reserve(0)) sceGuClutLoad(256/16,palette_cluts[palette]);
+		else last_palette=PALETTE_OTHER;
+		return;
+	}
+	clut=NULL;
+	pspLoadClut(direct ? DirectColourMaps[0] : S9xRasterPalette(palette));
+	palette_cluts[palette]=clut;
+	if (!clut) last_palette=PALETTE_OTHER;
+}
+
 void initRendering(){
 	ge_list_begin(render_timestamp);
 	//rendering options
@@ -307,8 +330,8 @@ void initRendering(){
 	sceGuTexFunc(GU_TFX_REPLACE,GU_TCC_RGBA);\
 	sceGuClutMode(GU_PSM_5551,0,255,0);	
 	
-	last_palette=0;  //start in non directcolour mode, coz first things to be rendered are s
-	pspLoadClut(IPPU.ScreenColors);
+	last_palette=PALETTE_OTHER;
+	memset(palette_cluts,0,sizeof(palette_cluts));
 }
 
 void endRendering(){
@@ -333,6 +356,7 @@ void pspDrawFASTOBJS (bool8 OnMain, uint8 D, uint8 drawmode)
   GPUPack.BG.Buffered = IPPU.TileCached [TILE_4BIT];
   GPUPack.BG.NameSelect = PPUPack.PPU.OBJNameSelect;
   GPUPack.BG.DirectColourMode = false;
+  pspSelectPalette(false);
 
 /********************************************************/
 /****************PSP STUFF*******************************/
@@ -492,6 +516,7 @@ void pspDrawOBJS (bool8 OnMain, uint8 D, uint8 drawmode) {
   GPUPack.BG.Buffered = IPPU.TileCached [TILE_4BIT];
   GPUPack.BG.NameSelect = PPUPack.PPU.OBJNameSelect;
   GPUPack.BG.DirectColourMode = false;
+  pspSelectPalette(false);
         
 /********************************************************/	
 /****************PSP STUFF*******************************/    
@@ -659,11 +684,7 @@ void pspDrawBackgroundMosaic (uint32 BGMode, uint32 bg, uint8 Z1, uint8 Z2) {
   uint16 *SC3;
   uint8 depths [2] = {Z1, Z2};
   
-  if (last_palette!=GPUPack.BG.DirectColourMode){  	 
-			//DirectColourMode has changed, so we have to reload palette
-			last_palette=GPUPack.BG.DirectColourMode;
-			pspLoadClut(GPUPack.GFX.ScreenColors);
-	}
+	pspSelectPalette(GPUPack.BG.DirectColourMode);
   //bg is 32x30 tile but needs more in case of clipping or scroll changing every line
 	int num_vert=(GPUPack.GFX.EndY-GPUPack.GFX.StartY+1)*(256/PPUPack.PPU.Mosaic+12);
   if (!(_verticesCol=(struct VertexCol*)ge_list_memory(num_vert*2* sizeof(struct VertexCol)))){
@@ -835,11 +856,7 @@ void pspDrawBackgroundMode5 (uint32 /* BGMODE */, uint32 bg, uint8 Z1, uint8 Z2)
   uint16 *SC3;
   uint32 Width;
 
-  if (last_palette!=GPUPack.BG.DirectColourMode){
-			//DirectColourMode has changed, so we have to reload palette
-			last_palette=GPUPack.BG.DirectColourMode;
-			pspLoadClut(GPUPack.GFX.ScreenColors);
-	}
+	pspSelectPalette(GPUPack.BG.DirectColourMode);
 
   //bg is 32x30 tile but needs more in case of clipping or scroll changing every line
 	int num_vert=(GPUPack.GFX.EndY-GPUPack.GFX.StartY+1)*TILES_PER_LINE*2;
@@ -1141,11 +1158,7 @@ pgPrintBG(0,10,0xffff,str);
   uint8 depths [2] = {Z1, Z2};
   
   
-  if (last_palette!=GPUPack.BG.DirectColourMode){  	 
-			//DirectColourMode has changed, so we have to reload palette
-			last_palette=GPUPack.BG.DirectColourMode;
-			pspLoadClut(GPUPack.GFX.ScreenColors);
-	}
+	pspSelectPalette(GPUPack.BG.DirectColourMode);
   //bg is 32x30 tile but needs more in case of clipping or scroll changing every line
 	int num_vert=(GPUPack.GFX.EndY-GPUPack.GFX.StartY+1)*TILES_PER_LINE;			
   if (!(vertices[current_bitshift]=(struct Vertex*)ge_list_memory(num_vert*2* sizeof(struct Vertex)))){
@@ -1414,8 +1427,27 @@ static void pspClearWindow (int segment, int sub, int starty, int endy, int flag
 // All segments of the pass, and the lines they cover.
 static int band_starty,band_endy;
 
+// First segment after "first" that has other colours for the layer, up to "end".
+static int pspPaletteRun (int first, int end, int layer) {
+	int palette=RasterSegments [first].Palette;
+	if (RasterSegments [end-1].Palette==palette) return end;
+
+	int colour=0,count=256;
+	if (layer==4) colour=count=128;
+	else if (PPUPack.PPU.BGMode!=7) {
+		int depth=Depths [PPUPack.PPU.BGMode][layer];
+		if (depth==TILE_2BIT) {
+			count=32;
+			if (PPUPack.PPU.BGMode==0) colour=layer*32;
+		} else if (depth==TILE_4BIT) count=128;
+	}
+	for (int i=first+1;i<end;i++)
+		if (!S9xRasterSamePalette(palette,RasterSegments [i].Palette,colour,colour+count-1)) return i;
+	return end;
+}
+
 // Points the renderer at the next run of lines on which the layer has the same
-// window. Restores the whole pass when there are no more.
+// window and palette. Restores the whole pass when there are no more.
 static bool pspNextLayerRun (int *segment, int sub, int layer) {
 	static struct ClipDataPSP clip;
 
@@ -1424,6 +1456,8 @@ static bool pspNextLayerRun (int *segment, int sub, int layer) {
 
 		*segment=S9xRasterClipRun(first,sub,layer);
 		if (S9xRasterNothingVisible(first,sub,layer)) continue;
+		*segment=pspPaletteRun(first,*segment,layer);
+		run_palette=RasterSegments [first].Palette;
 
 		S9xRasterGetClip(first,sub,layer,&clip);
 		GPUPack.GFX.pCurrentClip=&clip;
@@ -1790,11 +1824,7 @@ void pspDrawBackgroundOffset (uint32 BGMode, uint32 bg, uint8 Z1, uint8 Z2)
     //uint32 Width;
 
 
-  if (last_palette!=GPUPack.BG.DirectColourMode){  	 
-			//DirectColourMode has changed, so we have to reload palette
-			last_palette=GPUPack.BG.DirectColourMode;
-			pspLoadClut(GPUPack.GFX.ScreenColors);
-	}
+	pspSelectPalette(GPUPack.BG.DirectColourMode);
   
   //bg is 32x30 tile but needs more in case of clipping or scroll changing every line
 	int num_vert=(GPUPack.GFX.EndY-GPUPack.GFX.StartY+1)*TILES_PER_LINE;			
@@ -2217,18 +2247,25 @@ static void pspDrawMode7 (bool8 sub, int bg, uint8 D)
 
 	// Depths as in the software renderer; sprites are at 4, 8, 12 and 16.
 	if (bg==1) {
-		pspLoadMode7Clut (IPPU.ScreenColors,0x7f,0x80,0x00);
-		FOR_LAYER_RUNS(sub,bg) pspDrawMode7Sprites (bg,D+3);
-		pspLoadMode7Clut (IPPU.ScreenColors,0x7f,0x80,0x80);
-		FOR_LAYER_RUNS(sub,bg) pspDrawMode7Sprites (bg,D+11);
+		for (int priority=0;priority<2;priority++) {
+			int loaded=PALETTE_OTHER;
+			FOR_LAYER_RUNS(sub,bg) {
+				if (loaded!=run_palette)
+					pspLoadMode7Clut (S9xRasterPalette(run_palette),0x7f,0x80,priority*0x80);
+				loaded=run_palette;
+				pspDrawMode7Sprites (bg,D+3+priority*8);
+			}
+		}
 	} else if (GPUPack.GFX.r2130 & 1) {
 		if (IPPU.DirectColourMapsNeedRebuild) S9xBuildDirectColourMaps ();
 		pspLoadMode7Clut (DirectColourMaps [0],0xff,0,0);
 		FOR_LAYER_RUNS(sub,bg) pspDrawMode7Sprites (bg,D+7);
 	} else {
-		FOR_LAYER_RUNS(sub,bg) pspDrawMode7Sprites (bg,D+7);
+		FOR_LAYER_RUNS(sub,bg) {
+			pspSelectPalette(false);
+			pspDrawMode7Sprites (bg,D+7);
+		}
 		return;
 	}
-	// Back to the shared palette, which the sprites expect.
-	sceGuClutLoad(256/16,clut);
+	last_palette=PALETTE_OTHER;
 }

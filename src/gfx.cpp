@@ -277,11 +277,18 @@ void S9xStartScreenRefresh (void)
 	IPPU.TotalEmulatedFrames++;
 }
 
+#ifdef __PSP__
+static void DrawBlankLines (void);
+#endif
+
 void S9xEndScreenRefresh (void)
 {
 	if (IPPU.RenderThisFrame)
 	{
 		FLUSH_REDRAW();
+	#ifdef __PSP__
+		DrawBlankLines();
+	#endif
 
 		if (GFX.DoInterlace && S9xInterlaceField() == 0)
 		{
@@ -618,6 +625,23 @@ void S9xSetupOBJ (void)
 #define GU_FREE_PASSES	24
 #define GU_MIN_LINES	8
 
+// Lines with forced blanking, which are black however many registers and how much
+// VRAM change meanwhile. They are drawn in one pass.
+static int	BlankStart = -1, BlankEnd;
+
+static void DrawBlankLines (void)
+{
+	if (BlankStart < 0)
+		return;
+
+	ProfScope prof(PROF_GU);
+	g_prof_gu_calls++;
+	GPUPack.GFX.StartY = BlankStart;
+	GPUPack.GFX.EndY = BlankEnd;
+	BlankStart = -1;
+	pspS9xBlankScreen();
+}
+
 static void UpdateScreenGU (void)
 {
 	static int	passes = 0;
@@ -632,14 +656,11 @@ static void UpdateScreenGU (void)
 
 	if (GFX.StartY <= GFX.EndY)
 	{
-		GPUPack.GFX.StartY = GFX.StartY;
-		GPUPack.GFX.EndY = GFX.EndY;
-
 		if (PPU.ForcedBlanking)
 		{
-			ProfScope prof(PROF_GU);
-			g_prof_gu_calls++;
-			pspS9xBlankScreen();
+			if (BlankStart < 0)
+				BlankStart = GFX.StartY;
+			BlankEnd = GFX.EndY;
 		}
 		else
 		{
@@ -648,6 +669,7 @@ static void UpdateScreenGU (void)
 			if (passes >= GU_FREE_PASSES && lines < GU_MIN_LINES && IPPU.CurrentLine < PPU.ScreenHeight)
 				return;
 			passes++;
+			DrawBlankLines();
 
 			if (IPPU.OBJChanged || IPPU.InterlaceOBJ)
 			{
@@ -656,8 +678,8 @@ static void UpdateScreenGU (void)
 			}
 
 			GPUPack.GFX.r2131 = Memory.FillRAM[0x2131];
-			GPUPack.GFX.r212c = Memory.FillRAM[0x212c];
-			GPUPack.GFX.r212d = Memory.FillRAM[0x212d];
+			GPUPack.GFX.r212c = RasterMainLayers;
+			GPUPack.GFX.r212d = RasterSubLayers;
 			GPUPack.GFX.r2130 = Memory.FillRAM[0x2130];
 			GPUPack.GFX.Pseudo = (Memory.FillRAM[0x2133] & 8) != 0 &&
 				(GPUPack.GFX.r212c & 15) != (GPUPack.GFX.r212d & 15) &&
@@ -668,9 +690,10 @@ static void UpdateScreenGU (void)
 			{
 				logged_nonblank = true;
 				psp_log_boot_stage("FirstNonBlank_GU\n");
+				// Erases the boot log. Not after drawing: the new tiles are there too.
+				pgFillAllvram(0);
 				pspS9xUpdateScreen();
 				psp_log_boot_stage("FirstNonBlank_Done\n");
-				pgFillAllvram(0);
 			}
 			else
 			{

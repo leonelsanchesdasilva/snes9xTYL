@@ -582,9 +582,15 @@ static inline void REGISTER_2122 (uint8 Byte)
 		if ((Byte & 0x7f) != (PPU.CGDATA[PPU.CGADD] >> 8) || PPU.CGSavedByte != (uint8) (PPU.CGDATA[PPU.CGADD] & 0xff))
 		{
 		#ifdef __PSP__
-			// Colour 0 is only used for the backdrop.
-			if (PPU.CGADD == 0 && os9x_softrendering >= 2)
-				S9xRasterSplit();
+			if (os9x_softrendering >= 2)
+			{
+				// Colour 0 is only used for the backdrop.
+				if (PPU.CGADD == 0)
+					S9xRasterSplit();
+				else
+				if (IPPU.PreviousLine != IPPU.CurrentLine)
+					S9xRasterPaletteChange(PPU.CGADD);
+			}
 			else
 		#endif
 			FLUSH_REDRAW();

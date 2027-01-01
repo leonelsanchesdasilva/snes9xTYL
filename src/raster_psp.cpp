@@ -8,8 +8,11 @@
 #define RASTER_LAST		0x2132
 #define RASTER_BIT(a)	(1u << ((a) - RASTER_FIRST))
 
-// $212C, $212D: layer enables. $2130, $2131: colour math.
-#define RASTER_FLUSH_MASK	(RASTER_BIT(0x212c) | RASTER_BIT(0x212d) | RASTER_BIT(0x2130) | RASTER_BIT(0x2131))
+// $2130, $2131: colour math
+#define RASTER_FLUSH_MASK	(RASTER_BIT(0x2130) | RASTER_BIT(0x2131))
+
+// $212C, $212D: layer enables. With pseudo hires they choose how to draw.
+#define RASTER_LAYER_MASK	(RASTER_BIT(0x212c) | RASTER_BIT(0x212d))
 
 // $2126-$2129: window positions
 #define RASTER_WINDOW_MASK	(RASTER_BIT(0x2126) | RASTER_BIT(0x2127) | RASTER_BIT(0x2128) | RASTER_BIT(0x2129))
@@ -19,6 +22,7 @@ struct RasterClip		RasterClips[SNES_HEIGHT_EXTENDED + 1];
 int						RasterSegmentCount;
 uint32					RasterQueueMask;
 bool8					RasterApplying;
+uint8					RasterMainLayers, RasterSubLayers;
 
 static int		SegmentStart;
 static int		ClipCount;
@@ -26,11 +30,28 @@ static struct RasterClip	CurrentClip;
 static uint8	Queue[RASTER_LAST - RASTER_FIRST + 1];
 static uint8	QueueRed, QueueGreen, QueueBlue;
 
+// Palettes of closed segments that have been changed since. The current one is
+// IPPU.ScreenColors, and is not copied before that.
+static uint16	Palettes[RASTER_PALETTES - 1][256];
+static uint8	PaletteFirst[RASTER_PALETTES], PaletteLast[RASTER_PALETTES];	// colours that differ from the one before
+static int		CurrentPalette;
+
+// As for passes in gfx.cpp: after this many palettes in a frame, each has to last
+// for a minimum number of lines. Those in between get the later colours.
+#define FREE_PALETTES		24
+#define MIN_PALETTE_LINES	8
+
+static int		PalettesInFrame, PaletteLine;
+
 void S9xRasterRestart (void)
 {
 	RasterSegmentCount = 0;
 	ClipCount = 0;
 	SegmentStart = IPPU.CurrentLine;
+	RasterMainLayers = RasterSubLayers = 0;
+	CurrentPalette = 0;
+	if (SegmentStart == 0)
+		PalettesInFrame = PaletteLine = 0;
 }
 
 void S9xRasterSplit (void)
@@ -55,9 +76,13 @@ void S9xRasterSplit (void)
 	if (ClipCount == 0 || memcmp(&RasterClips[ClipCount - 1], &CurrentClip, sizeof(CurrentClip)) != 0)
 		RasterClips[ClipCount++] = CurrentClip;
 
+	RasterMainLayers |= Memory.FillRAM[0x212c];
+	RasterSubLayers |= Memory.FillRAM[0x212d];
+
 	struct RasterSegment	*s = &RasterSegments[RasterSegmentCount];
 
-	if (RasterSegmentCount > 0 && s[-1].Backdrop == backdrop && s[-1].Fixed == fixed && s[-1].Clip == ClipCount - 1)
+	if (RasterSegmentCount > 0 && s[-1].Backdrop == backdrop && s[-1].Fixed == fixed &&
+		s[-1].Clip == ClipCount - 1 && s[-1].Palette == CurrentPalette)
 		s[-1].EndY = end;
 	else
 	{
@@ -66,10 +91,54 @@ void S9xRasterSplit (void)
 		s->Backdrop = backdrop;
 		s->Fixed = fixed;
 		s->Clip = ClipCount - 1;
+		s->Palette = CurrentPalette;
 		RasterSegmentCount++;
 	}
 
 	SegmentStart = end + 1;
+}
+
+void S9xRasterPaletteChange (int colour)
+{
+	if (PalettesInFrame >= FREE_PALETTES && IPPU.CurrentLine - PaletteLine < MIN_PALETTE_LINES && IPPU.CurrentLine < PPU.ScreenHeight)
+		return;
+
+	S9xRasterSplit();
+
+	if (RasterSegmentCount > 0 && RasterSegments[RasterSegmentCount - 1].Palette == CurrentPalette)
+	{
+		PalettesInFrame++;
+		PaletteLine = IPPU.CurrentLine;
+
+		if (CurrentPalette == RASTER_PALETTES - 1)
+		{
+			FLUSH_REDRAW();
+			return;
+		}
+
+		memcpy(Palettes[CurrentPalette++], IPPU.ScreenColors, sizeof(Palettes[0]));
+		PaletteFirst[CurrentPalette] = PaletteLast[CurrentPalette] = colour;
+	}
+	else
+	{
+		if (colour < PaletteFirst[CurrentPalette])
+			PaletteFirst[CurrentPalette] = colour;
+		if (colour > PaletteLast[CurrentPalette])
+			PaletteLast[CurrentPalette] = colour;
+	}
+}
+
+const uint16 *S9xRasterPalette (int palette)
+{
+	return (palette == CurrentPalette ? IPPU.ScreenColors : Palettes[palette]);
+}
+
+bool8 S9xRasterSamePalette (int a, int b, int first, int last)
+{
+	while (++a <= b)
+		if (PaletteFirst[a] <= last && PaletteLast[a] >= first)
+			return (FALSE);
+	return (TRUE);
 }
 
 void S9xRasterGetClip (int seg, int sub, int layer, struct ClipDataPSP *clip)
@@ -188,7 +257,7 @@ void S9xRasterCommitQueue (void)
 	if ((mask & colour) && (QueueRed != PPU.FixedColourRed || QueueGreen != PPU.FixedColourGreen || QueueBlue != PPU.FixedColourBlue))
 		changed |= colour;
 
-	if (changed & RASTER_FLUSH_MASK)
+	if (changed & (RASTER_FLUSH_MASK | ((Memory.FillRAM[0x2133] & 8) ? RASTER_LAYER_MASK : 0)))
 		FLUSH_REDRAW();
 	else
 	if (changed)

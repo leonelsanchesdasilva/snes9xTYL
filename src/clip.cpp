@@ -157,6 +157,8 @@ void S9xComputeRasterClip (struct RasterClip *clip)
 	const uint8		r2130 = Memory.FillRAM[0x2130], TMW = Memory.FillRAM[0x212e], TSW = Memory.FillRAM[0x212f];
 	const uint32	CW = CalcWindowMask(5, W1, W2);
 	const uint32	windows[4] = { 0, ~CW, CW, 0xff };
+	// Pseudo hires draws layers of the main screen on the subscreen
+	const uint32	layers = (Memory.FillRAM[0x2133] & 8) ? 0xffff : Memory.FillRAM[0x212c] | (Memory.FillRAM[0x212d] << 8);
 	const uint32	main = ~windows[r2130 >> 6] & all, sub = ~windows[(r2130 >> 4) & 3] & all;
 	uint32			used = (main ^ (main >> 1)) | (sub ^ (sub >> 1));
 
@@ -174,8 +176,12 @@ void S9xComputeRasterClip (struct RasterClip *clip)
 				m &= ~W;
 			if (TSW & (1 << j))
 				s &= ~W;
-			used |= (m ^ (m >> 1)) | (s ^ (s >> 1));
 		}
+		if (!(layers & (1 << j)))
+			m = 0;
+		if (!(layers & (0x100 << j)))
+			s = 0;
+		used |= (m ^ (m >> 1)) | (s ^ (s >> 1));
 		clip->Visible[0][j] = m;
 		clip->Visible[1][j] = s;
 	}

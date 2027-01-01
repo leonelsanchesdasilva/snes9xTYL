@@ -882,6 +882,7 @@ void S9xSetPPU (uint8 Byte, uint16 Address)
 					{
 						FLUSH_REDRAW();
 						IPPU.PseudoHires = Byte & 8;
+						PPU.RecomputeClipWindows = TRUE;
 					}
 
 					if (Byte & 0x04)
