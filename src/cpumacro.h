@@ -96,9 +96,10 @@ static void Op##OP (void) \
 mOPC(OP, Memory, ADDR, WRAP, FUNC)
 
 // The most used instructions check once that no event is due until their end, and
-// that they access plain memory. This needs no calls in the usual case. If an event
-// is due while the operand is read, they are left to the same instruction as defined
-// by the macros above.
+// that they access plain memory. This needs no calls in the usual case. Everything
+// else is in a function of its own (Op..Rest), to keep it out of the instruction
+// cache. If an event is due while the operand is read, that one leaves them to the
+// same instruction as defined by the macros above (Op..Full).
 #ifdef SA1_OPCODES
 
 #define rFAST8	rOP8
@@ -114,87 +115,84 @@ mOPC(OP, Memory, ADDR, WRAP, FUNC)
 #define FAST_STY	Registers.Y.W
 #define FAST_STZ	0
 
-#define FAST_ACCESS(OP, ADDR, MAP, SIZE) \
-	int32	start, end; \
-	int		length; \
-	uint32	addr = Fast##ADDR(start, length); \
+#define FAST_REST(OP) \
+static void Op##OP##Rest (uint32, int32, int) S9X_NOINLINE; \
+static void Op##OP##Rest (uint32 addr, int32 start, int length) \
+{ \
 	if (!S9X_LIKELY(start < CPU.NextEvent)) \
 	{ \
 		Op##OP##Full(); \
 		return; \
 	} \
+	CPU.Cycles = start; \
+	Registers.PCw += length;
+
+#define FAST_ACCESS(OP, ADDR, MAP, SIZE) \
+	int32	start, end; \
+	int		length; \
+	uint32	addr = Fast##ADDR(start, length); \
 	end = start; \
 	uint8	*p = Fast##ADDR##Memory(MAP, addr, SIZE, end); \
-	Registers.PCw += length; \
-	const bool	fast = p && S9X_LIKELY(end < CPU.NextEvent); \
-	CPU.Cycles = fast ? end : start;
+	if (!p || !S9X_LIKELY(end < CPU.NextEvent)) \
+	{ \
+		Op##OP##Rest(addr, start, length); \
+		return; \
+	} \
+	CPU.Cycles = end; \
+	Registers.PCw += length;
 
 #define rFAST8(OP, ADDR, WRAP, FUNC) \
-static void Op##OP##Full (void) S9X_NOINLINE; \
 rOP8(OP##Full, ADDR, WRAP, FUNC) \
+FAST_REST(OP) \
+	OpenBus = CPU.PCBase[(uint16) (Registers.PCw - 1)]; \
+	uint8	val = OpenBus = S9xGetByte(addr); \
+	FUNC(val); \
+} \
 static void Op##OP (void) \
 { \
 	FAST_ACCESS(OP, ADDR, Memory.Map, 1) \
-	if (S9X_LIKELY(fast)) \
-	{ \
-		uint8	val = OpenBus = *p; \
-		FUNC(val); \
-	} \
-	else \
-	{ \
-		OpenBus = CPU.PCBase[(uint16) (Registers.PCw - 1)]; \
-		uint8	val = OpenBus = S9xGetByte(addr); \
-		FUNC(val); \
-	} \
+	uint8	val = OpenBus = *p; \
+	FUNC(val); \
 }
 
 #define rFAST16(OP, ADDR, WRAP, FUNC) \
-static void Op##OP##Full (void) S9X_NOINLINE; \
 rOP16(OP##Full, ADDR, WRAP, FUNC) \
+FAST_REST(OP) \
+	OpenBus = CPU.PCBase[(uint16) (Registers.PCw - 1)]; \
+	uint16	val = S9xGetWord(addr, WRAP); \
+	OpenBus = (uint8) (val >> 8); \
+	FUNC(val); \
+} \
 static void Op##OP (void) \
 { \
 	FAST_ACCESS(OP, ADDR, Memory.Map, 2) \
-	if (S9X_LIKELY(fast)) \
-	{ \
-		uint16	val = READ_WORD(p); \
-		OpenBus = (uint8) (val >> 8); \
-		FUNC(val); \
-	} \
-	else \
-	{ \
-		OpenBus = CPU.PCBase[(uint16) (Registers.PCw - 1)]; \
-		uint16	val = S9xGetWord(addr, WRAP); \
-		OpenBus = (uint8) (val >> 8); \
-		FUNC(val); \
-	} \
+	uint16	val = READ_WORD(p); \
+	OpenBus = (uint8) (val >> 8); \
+	FUNC(val); \
 }
 
 #define wFAST8(OP, ADDR, WRAP, FUNC) \
-static void Op##OP##Full (void) S9X_NOINLINE; \
 wOP8(OP##Full, ADDR, WRAP, FUNC) \
+FAST_REST(OP) \
+	FUNC##8(addr); \
+} \
 static void Op##OP (void) \
 { \
 	FAST_ACCESS(OP, ADDR, Memory.WriteMap, 1) \
-	if (S9X_LIKELY(fast)) \
-		*p = OpenBus = (uint8) FAST_##FUNC; \
-	else \
-		FUNC##8(addr); \
+	*p = OpenBus = (uint8) FAST_##FUNC; \
 }
 
 #define wFAST16(OP, ADDR, WRAP, FUNC) \
-static void Op##OP##Full (void) S9X_NOINLINE; \
 wOP16(OP##Full, ADDR, WRAP, FUNC) \
+FAST_REST(OP) \
+	FUNC##16(addr, WRAP); \
+} \
 static void Op##OP (void) \
 { \
 	FAST_ACCESS(OP, ADDR, Memory.WriteMap, 2) \
-	if (S9X_LIKELY(fast)) \
-	{ \
-		uint16	val = FAST_##FUNC; \
-		WRITE_WORD(p, val); \
-		OpenBus = (uint8) (val >> 8); \
-	} \
-	else \
-		FUNC##16(addr, WRAP); \
+	uint16	val = FAST_##FUNC; \
+	WRITE_WORD(p, val); \
+	OpenBus = (uint8) (val >> 8); \
 }
 
 // For native mode

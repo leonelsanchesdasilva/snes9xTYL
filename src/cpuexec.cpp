@@ -28,7 +28,7 @@ static inline void S9xReschedule (void);
 // if an interrupt is already on its way.
 void S9xSkipToNextEvent (void)
 {
-	if (CPU.NMIPending || CPU.IRQLine || CPU.IRQExternal || Timings.IRQFlagChanging)
+	if (CPU.NMIPending || CPU.IRQLine || CPU.IRQExternal || (Timings.IRQFlagChanging & ~IRQ_END_FRAME))
 		return;
 
 	int32	target = CPU.NextEvent;
@@ -475,6 +475,7 @@ void S9xCheckDeadlock (void)
 	{
 		Settings.StopEmulation = true;
 		CPU.Flags |= HALTED_FLAG | SCAN_KEYS_FLAG;
+		Timings.IRQFlagChanging |= IRQ_END_FRAME;
 		S9xMessage(S9X_FATAL_ERROR, 0, "CPU is deadlocked");
 	}
 }
@@ -503,8 +504,8 @@ static void MainLoop (void)
 	{
 	#ifndef DEBUGGER
 		// Everything between here and "execute" is only for interrupts, the end
-		// of a frame and WAI.
-		if (S9X_LIKELY(!(CPU.Pending | Timings.IRQFlagChanging | (CPU.Flags & SCAN_KEYS_FLAG)) && CPU.Cycles < Timings.NextIRQTimer))
+		// of a frame and WAI. IRQ_END_FRAME is set together with SCAN_KEYS_FLAG.
+		if (S9X_LIKELY(!(CPU.Pending | Timings.IRQFlagChanging) && CPU.Cycles < Timings.NextIRQTimer))
 			goto execute;
 	#endif
 
@@ -861,6 +862,7 @@ void S9xDoHEventProcessing (void)
 				}
 
 				CPU.Flags |= SCAN_KEYS_FLAG;
+				Timings.IRQFlagChanging |= IRQ_END_FRAME;
 
 				PPU.HDMA = 0;
 				// Bits 7 and 6 of $4212 are computed when read in S9xGetPPU.

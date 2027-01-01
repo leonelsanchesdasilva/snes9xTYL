@@ -577,7 +577,19 @@ static alwaysinline uint8 * FastAbsoluteMemory (uint8 **map, uint32 addr, int si
 	if (!S9X_LIKELY(base >= (uint8 *) CMemory::MAP_LAST) || (size == 2 && (addr & 0xff) == 0xff))
 		return (NULL);
 
-	cycles += memory_speed(addr) * size;
+	// As in memory_speed
+	int32	speed = SLOW_ONE_CYCLE;
+
+	if (addr & 0x408000)
+	{
+		if (addr & 0x800000)
+			speed = CPU.FastROMSpeed;
+	}
+	else
+	if ((addr + 0x2000) & 0x4000)	// $2000-$5FFF, mostly registers
+		return (NULL);
+
+	cycles += speed * size;
 
 	return (base + (addr & 0xffff));
 }

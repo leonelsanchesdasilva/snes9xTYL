@@ -193,7 +193,8 @@ enum
 	IRQ_NONE        = 0x0,
 	IRQ_SET_FLAG    = 0x1,
 	IRQ_CLEAR_FLAG  = 0x2,
-	IRQ_TRIGGER_NMI = 0x4
+	IRQ_TRIGGER_NMI = 0x4,
+	IRQ_END_FRAME   = 0x8	// Comes with SCAN_KEYS_FLAG, which the main loop then needs not test
 };
 
 struct STimings

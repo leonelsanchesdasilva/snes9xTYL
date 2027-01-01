@@ -50,7 +50,7 @@ uint32 S9xCatchUpEvents (uint32 value);
 
 extern uint8	OpenBus S9X_NEAR;
 
-static inline int32 memory_speed (uint32 address)
+static alwaysinline int32 memory_speed (uint32 address)
 {
 	if (address & 0x408000)
 	{
