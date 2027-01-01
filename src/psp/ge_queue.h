@@ -35,6 +35,10 @@ void ge_list_end(int flip);
  * the next frame can be drawn to the one that was visible before. */
 void ge_queue_wait_flip(void);
 
+/* The emulation is behind: show frames at once, even with V-sync, so that it can
+ * catch up. */
+extern int ge_queue_late;
+
 /* Pass up to which the GE is known to be done, and the wait for a later one. */
 extern int ge_done_pass;
 void ge_queue_wait_pass(int pass);

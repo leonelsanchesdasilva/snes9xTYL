@@ -183,6 +183,7 @@ extern "C" {
 #include "homehook.h"
 #endif
 #include "clock.h"
+#include "ge_queue.h"
 #ifdef ME_SOUND
 #include "me.h"
 #endif
@@ -286,6 +287,7 @@ char * me_debug_str=(char*)UNCACHE_PTR(&me_debug_str_value);
 #define AUTO_FSKIP 10
 #define SKEEZIX_FSKIP 11
 #define MIN_AUTOFRAME_LAG 200  //0,2 ms
+#define MAX_FRAME_LAG 50000  //50 ms, what faster frames have to make up for
 
 int os9x_netplay,os9x_conId; //conId : 2 is client, 1 is server
 
@@ -1691,6 +1693,7 @@ uint32 S9xReadJoypad( int which1 ) {
 void S9xSyncSpeed()
 {
 	static int waited=1;
+	static int lag;		//how far the last drawn frame was behind, in us
 	SceKernelTimeval now;
 
 	s_TotalFrame++;
@@ -1725,6 +1728,7 @@ void S9xSyncSpeed()
 		++next1_autofs.tv_usec;
 	}
 
+	ge_queue_late = 0;
 	if ( os9x_TurboMode ){
 		if( ++IPPU.FrameSkip >= Settings.TurboSkipFrames ){
 			IPPU.FrameSkip = 0;
@@ -1743,16 +1747,21 @@ void S9xSyncSpeed()
 		if (IPPU.RenderThisFrame) {//if we have draw a frame, sync speed
 		  if ( timercmp( &next1, &now, < ) ){
 		  	//too slow
-				/*unsigned int lag;
-				lag = (now.tv_sec - next1.tv_sec) * 1000000 + now.tv_usec - next1.tv_usec;
-				if ( lag >= 1000000*1 ){ //1s lag => reset
+				int late = MAX_FRAME_LAG + 1;
+				if (now.tv_sec - next1.tv_sec <= 1)
+					late = (now.tv_sec - next1.tv_sec) * 1000000 + now.tv_usec - next1.tv_usec;
+				//only the frames before were too slow, not this one
+				if (late <= lag) waited=1;
+				if (late > MAX_FRAME_LAG) {
+					//reset time
 					next1 = now;
-				} else if (lag <= MIN_AUTOFRAME_LAG) waited=1;*/
-				//reset time
-				next1 = now;
+					late = 0;
+				}
+				lag = late;
 		  } else {
 		  	//too fast,
 		  	//wait to sync
+		  	lag = 0;
 		  	waited = (now.tv_sec - next1.tv_sec) * 1000000 + now.tv_usec - next1.tv_usec;
 		  	int prof = prof_enter(PROF_WAIT);
 		  	while ( timercmp( &next1, &now, > ) ){
@@ -1761,6 +1770,7 @@ void S9xSyncSpeed()
 		  	prof_leave(prof);
 		  }
 		}
+		ge_queue_late = lag > 0;
 
 	  // update next timer value
 	  if (!os9x_fpslimit) {

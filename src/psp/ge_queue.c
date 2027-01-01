@@ -41,9 +41,11 @@ static int building;
 static volatile unsigned short done_seq;
 static volatile unsigned short flip_seq;	/* list to flip after, 0 = none */
 static volatile unsigned int flip_vcount;
+static volatile int flip_waits;			/* the last flip happens at the vertical blank */
 
 int ge_done_pass;
 int ge_queue_busy;
+int ge_queue_late;
 unsigned int ge_frame;
 
 #define PENDING(i) pending[(pending_first+(i))%MAX_PENDING]
@@ -52,7 +54,8 @@ static void ge_flip(void)
 {
 	flip_seq=0;
 	flip_vcount=sceDisplayGetVcount();
-	guSwapBuffersBehaviour(os9x_vsync ? PSP_DISPLAY_SETBUF_NEXTFRAME : PSP_DISPLAY_SETBUF_IMMEDIATE);
+	flip_waits=os9x_vsync && !ge_queue_late;
+	guSwapBuffersBehaviour(flip_waits ? PSP_DISPLAY_SETBUF_NEXTFRAME : PSP_DISPLAY_SETBUF_IMMEDIATE);
 	sceGuSwapBuffers();
 	guSwapBuffersBehaviour(PSP_DISPLAY_SETBUF_IMMEDIATE);
 }
@@ -219,7 +222,7 @@ void ge_queue_wait_flip(void)
 				break;
 			}
 
-	if (os9x_vsync && sceDisplayGetVcount()==flip_vcount) {
+	if (flip_waits && sceDisplayGetVcount()==flip_vcount) {
 		/* The old frame buffer is visible until the next vertical blank. */
 		int prof=prof_enter(PROF_WAIT);
 		sceDisplayWaitVblankStart();
