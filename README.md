@@ -115,9 +115,22 @@ Additional documentation is maintained in the [Wiki](https://github.com/leonelsa
 - [Porting Guide](https://github.com/leonelsanchesdasilva/snes9xTYL/wiki/Porting)
 - [SNES Hardware Reference](https://github.com/leonelsanchesdasilva/snes9xTYL/wiki/SNES-Hardware-Reference)
 - [PSP Hardware Reference](https://github.com/leonelsanchesdasilva/snes9xTYL/wiki/PSP-Hardware-Reference)
+- [PSP Hardware Optimizations](https://github.com/leonelsanchesdasilva/snes9xTYL/wiki/PSP-Hardware-Optimizations)
 - [Benchmarks](https://github.com/leonelsanchesdasilva/snes9xTYL/wiki/Benchmarks)
 - [Unexplored Optimizations](https://github.com/leonelsanchesdasilva/snes9xTYL/wiki/Unexplored-Optimizations)
 - [Change History](https://github.com/leonelsanchesdasilva/snes9xTYL/wiki/Change-History)
 - [Credits](https://github.com/leonelsanchesdasilva/snes9xTYL/wiki/Credits)
 
 See also [CHANGELOG.md](CHANGELOG.md), [Todo.md](Todo.md), and [BENCHMARK.md](BENCHMARK.md).
+
+-------------------------------------------------------------------------------------------------------
+
+### License
+
+Original modifications and additions in this repository are licensed under the [MIT License](LICENSE).
+
+Upstream Snes9x and bundled third-party components remain under their respective licenses:
+- **Snes9x**: Snes9x Non-Commercial License (personal, non-commercial use)
+- **bapu S-DSP / OpenSPC++**: GNU Lesser General Public License (LGPL)
+- **Danzeff OSK** (`src/danzeff/`): BSD License
+- **zlib / MiniZip** (`src/zlib/`, `src/unzip/`): zlib License
