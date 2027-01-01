@@ -2132,6 +2132,7 @@ void pspDrawBackgroundOffset (uint32 BGMode, uint32 bg, uint8 Z1, uint8 Z2)
 // mosaic is enabled for one of them, and the GE may still be reading the first.
 // It may also still be drawing the previous frame, but never the one before.
 static uint8 __attribute__((aligned(64))) m7_buffers [2][2][M7_BUF_WIDTH * SNES_HEIGHT_EXTENDED];
+static struct M7LineKey m7_keys [2][2][SNES_HEIGHT_EXTENDED];
 static int m7_timestamps [2][2] = { { -1, -1 }, { -1, -1 } };
 
 // Loads a CLUT made from colors[i & 127] for the entries whose index matches
@@ -2204,9 +2205,11 @@ static void pspDrawMode7 (bool8 sub, int bg, uint8 D)
 	int *timestamp=&m7_timestamps [ge_frame&1][n];
 	if (*timestamp!=render_timestamp) {
 		*timestamp=render_timestamp;
-		m7_convert (m7_buffer, VRAM, LineMatrixData, &params);
-		sceKernelDcacheWritebackRange (m7_buffer+params.StartY*M7_BUF_WIDTH,
-			(params.EndY-params.StartY+1)*M7_BUF_WIDTH);
+		int first,last;
+		int lines=m7_convert (m7_buffer, m7_keys [ge_frame&1][n], VRAM, tile_mode7_generation,
+			LineMatrixData, &params, &first, &last);
+		if (lines)
+			sceKernelDcacheWritebackRange (m7_buffer+first*M7_BUF_WIDTH,lines*M7_BUF_WIDTH);
 	}
 
 	sceGuTexImage(0,256,256,M7_BUF_WIDTH,m7_buffer);

@@ -81,6 +81,7 @@ struct VertexCol
 extern u8 *tile_texture[3]; //3 textures, for 3 bits mode (2,4,8 / pixels)
 extern u32 tile_cache_reset,tile_cached[3];
 extern tile_cache_t *tile_cache_first_free[3];
+extern u32 tile_mode7_generation; //new value after changes in the first 32 KB of VRAM
 /***********************************/
 
 #if defined(__cplusplus) || defined(c_plusplus)

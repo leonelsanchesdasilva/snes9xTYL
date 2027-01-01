@@ -66,6 +66,7 @@ tile_cache_t *tile_cache_first_free[3];
 static tile_cache_t *tile_cache_last_free[3];
 u32 tile_cached[3];
 u32 tile_cache_reset;
+u32 tile_mode7_generation=1;
 u8 *tile_texture[3];  
 //multiple textures, one for each tile colour mode => 2bits/pix, 4bits, 8bits
 //each one is 512x512 => 64x64 tiles = 4096 tiles/texture
@@ -111,6 +112,11 @@ static inline void tile_free_key(int cache_num,u32 key) {
 }
 
 void tile_update_cache() {
+	// A reset means that changes were consumed elsewhere.
+	u32 mode7=tile_cache_reset;
+	for (int w=0;w<VRAM_CHANGED_WORDS/2;w++) mode7|=VRAMChanged[w];
+	if (mode7 && !++tile_mode7_generation) tile_mode7_generation=1;
+
 	if (tile_cache_reset) tile_reset_cache();
 	else
 	for (int w=0;w<VRAM_CHANGED_WORDS;w++) {
