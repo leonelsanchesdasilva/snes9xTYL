@@ -259,9 +259,14 @@ static void report (void)
 	}
 }
 
-// Sound emulation is done by the Media Engine
+// Sound emulation is done by the Media Engine, except with --sound 1
+static bool	withSound = false;
+
 static bool isSkipped (const std::string &name)
 {
+	if (withSound)
+		return false;
+
 	static const char	*skipped[] =
 	{
 		"13S9xAPUExecute", "14S9xAPUReadPort", "15S9xAPUWritePort", "17S9xAPUEndScanline", "15S9xClearSamples"
@@ -783,6 +788,8 @@ int main (int argc, char **argv)
 			traceEvery = std::max(1, atoi(argv[i + 1]));
 		else if (!strcmp(argv[i], "--functions"))
 			showFunctions = atoi(argv[i + 1]);
+		else if (!strcmp(argv[i], "--sound"))
+			withSound = atoi(argv[i + 1]) != 0;
 		else if (!strcmp(argv[i], "--data-misses"))
 			showDataMisses = atoi(argv[i + 1]);
 		else
@@ -790,7 +797,7 @@ int main (int argc, char **argv)
 	}
 	if (i >= argc || !strncmp(argv[i], "--", 2))
 	{
-		fprintf(stderr, "usage: sim [--trace file] [--every n] [--functions n] [--data-misses n] file.elf [arguments]\n");
+		fprintf(stderr, "usage: sim [--trace file] [--every n] [--functions n] [--data-misses n] [--sound 0|1] file.elf [arguments]\n");
 		return 1;
 	}
 

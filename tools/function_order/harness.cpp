@@ -134,6 +134,7 @@ static void initSettings (void)
 	Settings.SoundInputRate = 32040;
 	Settings.Stereo = TRUE;
 	Settings.SixteenBitSound = TRUE;
+	Settings.InterpolationMethod = 2;
 	Settings.Transparency = TRUE;
 	Settings.HDMATimingHack = 100;
 	Settings.BlockInvalidVRAMAccessMaster = TRUE;

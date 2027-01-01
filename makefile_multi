@@ -127,8 +127,13 @@ include $(PSPSDK)/lib/build.mak
 # The most used functions come first, in an order that keeps those that run
 # together from evicting each other from the instruction cache. The SA-1 core has
 # functions with the same names as the main CPU core: they are listed as sa1cpu:name.
+# Without the Media Engine, the sound emulation runs on the main CPU too.
 # To update the order after larger changes, see tools/function_order/README.md.
+ifdef ME_ACTIVE
 FUNCTION_ORDER = $(SRC_DIR)/psp/function_order.txt
+else
+FUNCTION_ORDER = $(SRC_DIR)/psp/function_order_cm.txt
+endif
 LINKFILE = $(OUT_DIR)/linkfile.prx
 LDFLAGS := $(subst -T$(PSPSDK)/lib/linkfile.prx,-T$(LINKFILE),$(LDFLAGS))
 

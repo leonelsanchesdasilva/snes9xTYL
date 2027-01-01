@@ -4,15 +4,17 @@ set -eu -o pipefail
 
 usage()
 {
-	echo "usage: $0 [-s seconds] [-n] game.smc [game.smc ...]"
+	echo "usage: $0 [-c] [-s seconds] [-n] game.smc [game.smc ...]"
+	echo "  -c  for the build without the Media Engine: function_order_cm.txt"
 	echo "  -s  how long to search, 60 seconds by default"
-	echo "  -n  only show the result, don't change function_order.txt"
+	echo "  -n  only show the result, don't change the order file"
 	exit 1
 }
 
-seconds=60 install=1
-while getopts s:n option; do
+seconds=60 install=1 order=src/psp/function_order.txt sound=0
+while getopts cs:n option; do
 	case $option in
+		c) order=src/psp/function_order_cm.txt; sound=1;;
 		s) seconds=$OPTARG;;
 		n) install=0;;
 		*) usage;;
@@ -35,7 +37,6 @@ sdk=$(psp-config --pspsdk-path)
 psp=$(psp-config --psp-prefix)
 
 cd "$here/../.."
-order=src/psp/function_order.txt
 B=${BUILD:-out/function_order}
 jobs=${JOBS:-$(( ($(nproc) + 1) / 2 ))}
 mkdir -p "$B/runs"
@@ -53,11 +54,12 @@ g++ -O2 -march=native -Wall -o "$B/sim" "$here/sim.cpp"
 g++ -O3 -march=native -Wall -pthread -o "$B/order" "$here/order.cpp"
 
 # The real build has the function sizes and addresses that matter
-make -f makefile_multi ME_ACTIVE=1 OUT_DIR="$B/me" RELEASE_DIR="$B/me" -j$jobs "$B/me/snes9xTYL.elf" > "$B/me.log" 2>&1 \
+[ $sound = 1 ] || make -f makefile_multi ME_ACTIVE=1 OUT_DIR="$B/me" RELEASE_DIR="$B/me" -j$jobs "$B/me/snes9xTYL.elf" > "$B/me.log" 2>&1 \
 	|| die "The build failed, see $B/me.log"
 
 # The simulator runs the core of the build without the Media Engine
-objects=
+real="$B/me/snes9xTYL.elf" objects= elf=
+[ $sound = 0 ] || real="$B/core/snes9xTYL.elf" elf=$real
 for name in bml bsx c4 c4emu cheats cheats2 clip conffile controls cpu cpuexec cpuops crosshairs data debug dma \
 	dsp dsp1 dsp2 dsp3 dsp4 fscompat fxdbg fxemu fxinst gfx gfx_mode7 gfx_psp globals memmap msu1 obc1 ppu raster_psp \
 	sa1 sa1cpu screenshot sdd1 sdd1emu seta seta010 seta011 seta018 sha256 snapshot snes9x spc7110 srtc stream \
@@ -65,7 +67,7 @@ for name in bml bsx c4 c4emu cheats cheats2 clip conffile controls cpu cpuexec c
 	apu/bapu/smp/smp_state psp/ge_queue psp/blitter psp/pg; do
 	objects="$objects $B/core/$name.o"
 done
-make -f makefile_multi USE_ADHOC=1 FAT_SUPPORT=1 OUT_DIR="$B/core" RELEASE_DIR="$B/core" -j$jobs $objects > "$B/core.log" 2>&1 \
+make -f makefile_multi USE_ADHOC=1 FAT_SUPPORT=1 OUT_DIR="$B/core" RELEASE_DIR="$B/core" -j$jobs $objects $elf > "$B/core.log" 2>&1 \
 	|| die "The build failed, see $B/core.log"
 
 psp-g++ -march=allegrex -O2 -G0 -w -std=gnu++17 -fno-exceptions -fno-rtti -fsingle-precision-constant \
@@ -102,9 +104,9 @@ simulate()
 		for window in $windows; do
 			IFS=: read -r name first last seed every <<< "$window"
 			run=$B/runs/$1.$i.$name
-			options=()
+			options=(--sound $sound)
 			if [ "$2" = 1 ] && [ "$every" != 0 ]; then
-				options=(--trace "$B/runs/$i.$name.trace" --every "$every")
+				options+=(--trace "$B/runs/$i.$name.trace" --every "$every")
 			fi
 			while [ "$(jobs -rp | wc -l)" -ge "$jobs" ]; do wait -n || true; done
 			{ "$B/sim" "${options[@]}" "$B/$1.elf" "${games[$i]}" "$last" "$seed" "$first" > "$run.out" 2> "$run.err" \
@@ -127,7 +129,7 @@ simulate before 1
 echo "== Searching for $seconds seconds"
 psp-objdump -h $objects | awk '/file format/ { prefix = /sa1cpu\.o:/ ? "sa1cpu:" : "" }
 	$2 ~ /^\.text\./ { print prefix substr($2, 7) }' | sort -u > "$B/movable.txt"
-psp-readelf -sW "$B/me/snes9xTYL.elf" | awk '
+psp-readelf -sW "$real" | awk '
 	$4 == "FILE" { prefix = $8 == "sa1cpu.cpp" ? "sa1cpu:" : "" }
 	$4 == "FUNC" && $3 > 0 { printf "%s %x %s\n", $2, $3, ($5 == "LOCAL" ? prefix : "") $8 }' | sort > "$B/sizes.txt"
 "$B/order" "$seconds" "$jobs" "$B/movable.txt" "$B/sizes.txt" "$order" "$B"/runs/*.trace > "$B/function_order.txt"

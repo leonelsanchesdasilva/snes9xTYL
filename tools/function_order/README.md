@@ -7,6 +7,10 @@ few cache misses, and `makefile_multi` makes the linker follow it. The SA-1 core
 functions with the same names as the main CPU core, so they are listed as
 `sa1cpu:name`.
 
+The build without the Media Engine emulates the sound on the main CPU as well, which
+takes about half of its time. It has an order of its own, in
+`src/psp/function_order_cm.txt`. Run the tool with `-c` to update that one.
+
 The order fits the sizes the functions had when it was made. After larger changes
 to the CPU, PPU, SuperFX or drawing code it still works, but gains less: a stale
 order can be as slow as none. That is the time to run this tool.
@@ -28,8 +32,9 @@ Chrono Trigger.
 
 | Option | |
 |---|---|
+| `-c` | for the build without the Media Engine: simulate the sound too, and write `function_order_cm.txt` |
 | `-s seconds` | time for the search, 60 by default. With four games, use 240 or more: more games make every step slower |
-| `-n` | don't change `function_order.txt` |
+| `-n` | don't change the order file |
 
 | Variable | |
 |---|---|
@@ -54,10 +59,11 @@ Chrono Trigger.
 
 ## Limits
 
-- The simulator is a simple model: no VFPU, no graphics hardware, no sound, and
+- The simulator is a simple model: no VFPU, no graphics hardware, and
   rough costs for stalls. Use it to compare builds, and measure real speed on a PSP.
 - The search uses the function sizes of the real build, but the simulator runs the
   other one. A few functions differ, so the table is an estimate for the real build.
+  With `-c`, both are the same.
 - If the core starts to use a new system function, linking fails with an undefined
   reference. Add its name to `stubs.txt` if it can return 0, or else to
   `harness.S` and `sim.cpp`.
