@@ -27,16 +27,21 @@ typedef int16_t		s16;
 typedef int32_t		s32;
 typedef int64_t		s64;
 
-// Costs in cycles, on top of one per instruction
+// Costs in cycles, on top of one per instruction. Those up to COST_MULTIPLY were
+// measured on a PSP. STALL_LOAD and STALL_STORE are for the instruction right after:
+// one less for the next one. For stores, that second part is a guess.
 enum
 {
-	COST_MISS           = 50,
-	COST_WRITE_BACK     = 20,
-	COST_UNCACHED_READ  = 50,
-	COST_UNCACHED_WRITE = 6,
+	COST_MISS           = 51,
+	COST_WRITE_BACK     = 55,
+	COST_UNCACHED_READ  = 39,
+	COST_UNCACHED_WRITE = 9,
 	COST_JUMP           = 1,
+	COST_BRANCH         = 2,
 	COST_JUMP_REGISTER  = 2,
-	COST_MULTIPLY       = 2,
+	STALL_LOAD          = 2,	// using the value
+	STALL_STORE         = 2,	// using the memory
+	COST_MULTIPLY       = 5,	// until the result can be read
 	COST_DIVIDE         = 35,
 	COST_FLOAT_DIVIDE   = 28,
 	COST_LIST_ENQUEUE   = 300,
@@ -486,14 +491,31 @@ static inline void countInstruction (u32 op, int loaded)
 		spend(COST_MISS);
 	}
 
-	// Using a value right after loading it stalls
-	if (loaded > 0)
+	// How long ago, in instructions, the registers were loaded and memory was written
+	static int	loadedBefore = -1;
+	static bool	stored = false, storedBefore = false;
+	static u64	productAt = 0;
+	const int	code = op >> 26, rs = op >> 21 & 31, rt = op >> 16 & 31;
+	const bool	readsRt = code == 0 || code == 4 || code == 5 || code == 0x14 || code == 0x15 || code == 0x1f || code >= 0x28;
+	const bool	isStore = (code >= 0x28 && code <= 0x2e) || code == 0x39, isLoad = (code >= 0x20 && code <= 0x26) || code == 0x31;
+	auto		reads = [&](int index) { return index > 0 && code != 2 && code != 3 && (rs == index || (rt == index && readsRt)); };
+
+	int	stall = reads(loaded) ? STALL_LOAD : reads(loadedBefore) ? STALL_LOAD - 1 : 0;
+	if (isStore || isLoad)
+		stall = std::max(stall, stored ? STALL_STORE : storedBefore ? STALL_STORE - 1 : 0);
+	if (code == 0)
 	{
-		int		rs = op >> 21 & 31, rt = op >> 16 & 31, code = op >> 26;
-		bool	readsRt = code == 0 || code == 4 || code == 5 || code >= 0x28;
-		if (rs == loaded || (rt == loaded && readsRt))
-			spend(1);
+		const int	function = op & 63;
+		if ((function == 0x10 || function == 0x12) && cycles < productAt)	// mfhi, mflo
+			stall = std::max(stall, (int) (productAt - cycles));
+		if (function == 0x18 || function == 0x19 || function == 0x1c || function == 0x1d || function == 0x2e || function == 0x2f)
+			productAt = cycles + stall + 1 + COST_MULTIPLY;
 	}
+	if (stall)
+		spend(stall);
+	loadedBefore = stall ? -1 : loaded;
+	storedBefore = stall ? false : stored;
+	stored = isStore;
 }
 
 static void run (u32 entry)
@@ -546,7 +568,7 @@ static void run (u32 entry)
 			if (taken)
 			{
 				afterNext = pc + 4 + (imm << 2);
-				extra = COST_JUMP;
+				extra = COST_BRANCH;
 			}
 			else if (likely)
 				skipSlot = true;
@@ -555,7 +577,6 @@ static void run (u32 entry)
 		{
 			lo = (u32) value;
 			hi = (u32) (value >> 32);
-			extra = COST_MULTIPLY;
 		};
 		const u64	accumulator = (u64) hi << 32 | lo;
 
