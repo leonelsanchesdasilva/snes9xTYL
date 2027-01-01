@@ -27,7 +27,10 @@ void SMP::enter() {
   if(clock >= 0) return;
 
   if(idle.period) skip_idle();
-  else if(idle.watching || (uint16)(regs.pc - idle.last_pc + 24) < 48) watch_idle();
+  else {
+    dsp.catch_up();
+    if(idle.watching || (uint16)(regs.pc - idle.last_pc + 24) < 48) watch_idle();
+  }
   idle.last_pc = regs.pc;
 
   while(clock < 0) op_step();
@@ -36,17 +39,21 @@ void SMP::enter() {
 // Skips whole passes, so this may be in the middle of one, or even of an opcode.
 void SMP::skip_idle() {
   if(timers_counted & idle.timers) {
+    dsp.catch_up();
     wake();
     return;
   }
 
   // The opcodes that start before clock 0 and before the next count
   update_timers();
-  int clocks = -clock;
-  if(idle.timers & 1) clocks = min(clocks, timer0.clocks_to_count());
-  if(idle.timers & 2) clocks = min(clocks, timer1.clocks_to_count());
-  if(idle.timers & 4) clocks = min(clocks, timer2.clocks_to_count());
-  clocks--;
+  int count = 0x7fffffff;
+  if(idle.timers & 1) count = timer0.clocks_to_count();
+  if(idle.timers & 2) count = min(count, timer1.clocks_to_count());
+  if(idle.timers & 4) count = min(count, timer2.clocks_to_count());
+
+  // The last opcode takes up to 12 clocks
+  if(count <= 12 - clock) dsp.catch_up();
+  const int clocks = min(-clock, count) - 1;
 
   if(clocks >= idle.period) {
     clock += clocks - clocks % idle.period;

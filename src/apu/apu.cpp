@@ -288,7 +288,10 @@ void S9xAPUExecute(void)
 void S9xAPUEndScanline(void)
 {
     S9xAPUExecute();
-    SNES::dsp.synchronize();
+    if (SNES::smp.is_idle())
+        SNES::dsp.synchronize_samples();
+    else
+        SNES::dsp.synchronize();
 
     if (spc::resampler.space_filled() >= APU_SAMPLE_BLOCK)
         S9xLandSamples();
@@ -336,6 +339,7 @@ void S9xAPUSaveState(uint8 *block)
 {
     uint8 *ptr = block;
 
+    SNES::dsp.catch_up();
     SNES::smp.save_state(&ptr);
     SNES::dsp.save_state(&ptr);
 

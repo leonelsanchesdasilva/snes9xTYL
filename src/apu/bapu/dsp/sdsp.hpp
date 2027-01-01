@@ -10,9 +10,32 @@ public:
 
   inline void synchronize (void) {
     smp.update_dsp_clock ();
+    held = 0;
     if (clock) {
       spc_dsp.run (clock);
       clock = 0;
+    }
+  }
+
+  // Runs whole samples only, which is faster. Call catch_up() before something
+  // else than time changes.
+  inline void synchronize_samples (void) {
+    smp.update_dsp_clock ();
+    held = spc_dsp.clocks_in_sample (clock);
+    if (held > clock)
+      held = clock;
+    if (clock > held) {
+      spc_dsp.run (clock - held);
+      clock = held;
+    }
+  }
+
+  // Runs what synchronize_samples has left
+  inline void catch_up (void) {
+    if (held) {
+      spc_dsp.run (held);
+      clock -= held;
+      held = 0;
     }
   }
 
@@ -30,6 +53,7 @@ public:
   DSP();
 
   SPC_DSP spc_dsp;
+  int held;
 };
 
 extern DSP dsp;

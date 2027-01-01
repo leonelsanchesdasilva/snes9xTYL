@@ -1180,7 +1180,7 @@ PHASE(31)  V(V4,0)       V(V1,2)\
 
 #if !SPC_DSP_CUSTOM_RUN
 
-void SPC_DSP::run( int clocks_remain )
+void SPC_DSP::run_clocks( int clocks_remain )
 {
 	require( clocks_remain > 0 );
 
@@ -1197,6 +1197,162 @@ void SPC_DSP::run( int clocks_remain )
 		if ( --clocks_remain )
 			goto loop;
 	}
+}
+
+// The rest is for whole samples. Nobody accesses registers in between then, so
+// the steps of different voices need not be interleaved.
+
+// V2 to V9 of voices 1 to 7, which leave nothing for the next sample
+inline void SPC_DSP::run_voice( voice_t* const v )
+{
+	if ( v->env | v->kon_delay | v->env_mode | (m.kon & v->vbit) ) // env_release is 0
+	{
+		voice_V2( v );
+		voice_V3( v );
+		voice_V4( v );
+		voice_V5( v );
+		voice_V6( v );
+		voice_V7( v );
+		voice_V8( v );
+		voice_V9( v );
+		return;
+	}
+
+	// Silent until the next KON. Only the position in the sample changes.
+	uint8_t* const regs = v->regs;
+	int pitch = VREG(regs,pitchl) + ((VREG(regs,pitchh) & 0x3F) << 8);
+	if ( m.t_pmon & v->vbit )
+		pitch += ((m.t_output >> 5) * pitch) >> 10;
+	m.t_output = 0;
+
+	int pos = v->interp_pos;
+	if ( pos >= 0x4000 )
+	{
+		voice_V3b( v );
+		decode_brr( v );
+
+		if ( (v->brr_offset += 2) >= brr_block_size )
+		{
+			v->brr_addr = (v->brr_addr + brr_block_size) & 0xFFFF;
+			if ( m.t_brr_header & 1 )
+			{
+				uint8_t const* const entry = &m.ram [m.t_dir_addr];
+				v->brr_addr = GET_LE16A( entry + 2 );
+				REG(endx) |= v->vbit;
+			}
+			v->brr_offset = 1;
+		}
+		pos &= 0x3FFF;
+	}
+	pos += pitch;
+	if ( pos > 0x7FFF )
+		pos = 0x7FFF;
+	v->interp_pos = pos;
+
+	v->t_envx_out = 0;
+	VREG(regs,outx)  = 0;
+	VREG(regs,envx)  = 0;
+	uint8_t* const external = m.external_regs + (regs - m.regs);
+	VREG(external,outx) = 0;
+	VREG(external,envx) = 0;
+}
+
+// Clocks 22 to 25 of the echo
+inline void SPC_DSP::run_fir()
+{
+	int (*hist) [2] = m.echo_hist_pos + 1;
+	if ( hist >= &m.echo_hist [echo_hist_size] )
+		hist = m.echo_hist;
+	m.echo_hist_pos = hist;
+
+	m.t_echo_ptr = (m.t_esa * 0x100 + m.echo_offset) & 0xFFFF;
+	echo_read( 0 );
+	echo_read( 1 );
+
+	uint8_t const* fir = &REG(fir);
+	int l = 0;
+	int r = 0;
+	for ( int i = 1; i < 8; i++, fir += 0x10 )
+	{
+		int const factor = (int8_t) *fir;
+		l += (hist [i] [0] * factor) >> 6;
+		r += (hist [i] [1] * factor) >> 6;
+	}
+
+	int const factor = (int8_t) *fir;
+	l = (int16_t) l + (int16_t) ((hist [8] [0] * factor) >> 6);
+	r = (int16_t) r + (int16_t) ((hist [8] [1] * factor) >> 6);
+
+	CLAMP16( l );
+	CLAMP16( r );
+
+	m.t_echo_in [0] = l & ~1;
+	m.t_echo_in [1] = r & ~1;
+}
+
+// All 32 clocks from phase 0. See GEN_DSP_TIMING.
+void SPC_DSP::run_sample()
+{
+	voice_t* const voices = m.voices;
+
+	voice_V5( voices );
+	voice_V6( voices );
+	voice_V7( voices );
+	voice_V8( voices );
+	voice_V9( voices );
+
+	// V1 of voices 1 and 2 was in the sample before
+	run_voice( &voices [1] );
+	m.t_dir_addr = m.t_dir * 0x100 + m.t_srcn * 4;
+	run_voice( &voices [2] );
+	for ( int i = 3; i < voice_count; i++ )
+	{
+		m.t_dir_addr = m.t_dir * 0x100 + VREG(voices [i].regs,srcn) * 4;
+		run_voice( &voices [i] );
+	}
+
+	// Silent voices leave this to others
+	m.endx_buf = REG(endx);
+	XREG(endx) = m.endx_buf;
+	m.outx_buf = VREG(voices [7].regs,outx);
+	m.envx_buf = voices [7].t_envx_out;
+
+	m.t_dir_addr = m.t_dir * 0x100 + VREG(voices [0].regs,srcn) * 4;
+	m.t_srcn = VREG(voices [1].regs,srcn);
+	voice_V2( voices );
+	voice_V3a( voices );
+	voice_V3b( voices );
+
+	run_fir();
+	echo_26();
+	misc_27();
+	echo_27();
+	misc_28();
+	echo_28();
+	misc_29();
+	echo_29();
+	misc_30();
+	voice_V3c( voices );
+	echo_30();
+	voice_V4( voices );
+	voice_V1( &voices [2] );
+}
+
+void SPC_DSP::run( int clock_count )
+{
+	int const first = -m.phase & 31;
+	if ( clock_count >= first + 32 )
+	{
+		if ( first )
+			run_clocks( first );
+		clock_count -= first;
+		do
+			run_sample();
+		while ( (clock_count -= 32) >= 32 );
+	}
+
+	if ( clock_count )
+		run_clocks( clock_count );
 }
 
 #endif

@@ -79,6 +79,9 @@ public:
 
 	// Parts of 2 KB of the RAM that the echo may be written to, one bit each
 	unsigned echo_blocks() const;
+
+	// How many clocks of an unfinished sample remain after running that many
+	int clocks_in_sample( int clock_count ) const { return (m.phase + clock_count) & 31; }
 	uint8_t reg_value( int, int );
 	int     envx_value( int );
 
@@ -241,6 +244,11 @@ private:
 	void voice_V7_V4_V1( voice_t* const );
 	void voice_V8_V5_V2( voice_t* const );
 	void voice_V9_V6_V3( voice_t* const );
+
+	void run_clocks( int clock_count );
+	void run_sample();
+	void run_voice( voice_t* const );
+	void run_fir();
 
 	void echo_read( int ch );
 	int  echo_output( int ch );

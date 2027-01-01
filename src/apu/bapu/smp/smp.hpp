@@ -120,6 +120,7 @@ public:
   }
 
   // The main CPU has changed a port
+  inline bool is_idle() const { return idle.period != 0; }
   inline void wake() { idle.period = 0; idle.watching = false; }
 
   void update_timers();

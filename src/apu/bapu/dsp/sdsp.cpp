@@ -13,6 +13,7 @@ void DSP::power()
   spc_dsp.reset();
   smp.update_dsp_clock();
   clock = 0;
+  held = 0;
 }
 
 void DSP::reset()
@@ -20,6 +21,7 @@ void DSP::reset()
   spc_dsp.soft_reset();
   smp.update_dsp_clock();
   clock = 0;
+  held = 0;
 }
 
 static void from_dsp_to_state (uint8 **buf, void *var, size_t size)
@@ -47,6 +49,7 @@ void DSP::load_state (uint8 **ptr)
 DSP::DSP()
 {
 	clock = 0;
+	held = 0;
 }
 
 }
