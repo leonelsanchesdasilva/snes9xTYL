@@ -126,6 +126,9 @@ static void IdleSaveState (struct SIdleState *s)
 // changes the state of the SA-1 CPU, its registers or its memory map.
 void S9xSA1LeaveIdleLoop (void)
 {
+	if (Idle.Mode == IDLE_NONE && !SA1Wait.Pending)
+		return;
+
 	S9xSA1CatchUp();
 
 	if (Idle.Mode == IDLE_SKIPPING)
@@ -158,9 +161,11 @@ void S9xSA1LeaveIdleLoop (void)
 void S9xSA1ForgetIdleLoop (void)
 {
 	Idle.Mode = IDLE_NONE;
+	Idle.ProbePC = ~0;
+	Idle.Calls = 0;
+	SA1Wait.Active = FALSE;
 	SA1Wait.Pending = FALSE;
 	SA1Ahead.Pending = FALSE;
-	S9xSA1LeaveIdleLoop();
 }
 
 // Adds a byte to those that must not change. False if it already did, or if
@@ -630,7 +635,10 @@ static inline void SA1Step (void)
 		Opcodes = S9xOpcodesSlow;
 	}
 
-	if ((SA1Registers.PCw & MEMMAP_MASK) + SA1.S9xOpLengths[Op] >= MEMMAP_BLOCK_SIZE)
+	// Instructions have at most 4 bytes, so look up the length only for the last 4 of
+	// a block
+	if (!S9X_LIKELY((SA1Registers.PCw & MEMMAP_MASK) < MEMMAP_BLOCK_SIZE - 4) &&
+		(SA1Registers.PCw & MEMMAP_MASK) + SA1.S9xOpLengths[Op] >= MEMMAP_BLOCK_SIZE)
 	{
 		uint32	oldPC = SA1Registers.PBPC;
 		S9xSA1SetPCBase(SA1Registers.PBPC);
@@ -644,8 +652,14 @@ static inline void SA1Step (void)
 
 static void SA1Execute (int32 cycles)
 {
-	while (SA1.Cycles < cycles && !(Memory.FillRAM[0x2200] & 0x60))
-		SA1Step();
+	// Only a write to a register can stop the SA-1
+	while (SA1.Cycles < cycles && !S9xSA1IsStopped())
+	{
+		SA1Ahead.Stop = FALSE;
+		do
+			SA1Step();
+		while (SA1.Cycles < cycles && !SA1Ahead.Stop);
+	}
 }
 
 // Runs the SA-1 up to the given time, while the main CPU does nothing but to read the
@@ -762,6 +776,12 @@ static void S9xSA1UpdateTimer (void) // FIXME
 	}
 
 	SA1.PrevCycles = SA1.Cycles;
+
+	if (S9X_LIKELY(!(Memory.FillRAM[0x2210] & 0x03)))
+	{
+		SA1.TimerIRQLastState = FALSE;
+		return;
+	}
 
 	bool8	thisIRQ = Memory.FillRAM[0x2210] & 0x03;
 
