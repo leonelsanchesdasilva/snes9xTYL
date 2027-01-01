@@ -116,7 +116,9 @@ struct SSA1Wait
 	const uint8	*Byte[SA1_WAIT_MAX_BYTES];
 };
 
-extern struct SSA1Wait		SA1Wait;
+// Next to the state of the CPU, as the main loop uses both for each instruction:
+// in the PSP's data cache, they must not take the place of each other.
+extern struct SSA1Wait		SA1Wait S9X_NEAR;
 
 static inline bool S9xSA1StillWaiting (int32 cycles)
 {
