@@ -36,8 +36,6 @@ struct SSA1
 	uint8	*PCBase;
 	bool8	WaitingForInterrupt;
 
-	uint8	*Map[MEMMAP_NUM_BLOCKS];
-	uint8	*WriteMap[MEMMAP_NUM_BLOCKS];
 	uint8	*BWRAM;
 
 	bool8	in_char_dma;
@@ -56,6 +54,11 @@ struct SSA1
 	bool8	overflow;
 	uint8	VirtualBitmapFormat;
 	uint8	variable_bit_pos;
+
+	// At the end: between the members above, they would put those in the same
+	// sets of the PSP's data cache
+	uint8	*Map[MEMMAP_NUM_BLOCKS];
+	uint8	*WriteMap[MEMMAP_NUM_BLOCKS];
 };
 
 #define SA1CheckCarry()		(SA1._Carry)
@@ -96,6 +99,38 @@ void S9xSA1MainLoop (void);
 void S9xSA1PostLoadState (void);
 void S9xSA1LeaveIdleLoop (void);
 void S9xSA1ForgetIdleLoop (void);
+void S9xSA1CatchUp (void);
+
+// While the SA-1 is in a waiting loop, S9xSA1MainLoop only has to be called once
+// a byte that the loop reads has changed. Its time is added up later.
+#define SA1_WAIT_MAX_BYTES	16
+#define SA1_WAIT_MAX_STEP	1000	// less than a line, for its H counter
+
+struct SSA1Wait
+{
+	bool8		Active;				// does S9xSA1StillWaiting apply?
+	bool8		Pending;			// is S9xSA1CatchUp needed?
+	int32		Until;				// in SA-1 cycles
+	int32		Bytes;
+	uint8		Value[SA1_WAIT_MAX_BYTES];
+	const uint8	*Byte[SA1_WAIT_MAX_BYTES];
+};
+
+extern struct SSA1Wait		SA1Wait;
+
+static inline bool S9xSA1StillWaiting (int32 cycles)
+{
+	if (!SA1Wait.Active || (uint32) (cycles - SA1Wait.Until) >= SA1_WAIT_MAX_STEP)
+		return (false);
+
+	for (int i = 0; i < SA1Wait.Bytes; i++)
+		if (*SA1Wait.Byte[i] != SA1Wait.Value[i])
+			return (false);
+
+	SA1Wait.Until = cycles;
+	SA1Wait.Pending = TRUE;
+	return (true);
+}
 
 static inline void S9xSA1UnpackStatus (void)
 {

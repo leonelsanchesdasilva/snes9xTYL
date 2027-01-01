@@ -655,7 +655,7 @@ static void MainLoop (void)
 			(*Opcodes[Op].S9xOpcode)();
 		}
 
-		if (SA1Active && CPU.V_Counter < Timings.V_Max)
+		if (SA1Active && CPU.V_Counter < Timings.V_Max && !S9xSA1StillWaiting(CPU.Cycles * 3))
 			S9xSA1MainLoop();
 	}
 }
@@ -784,7 +784,11 @@ void S9xDoHEventProcessing (void)
 				PPU.M7VOFSLatched = false;
 
 				if (Settings.SA1)
+				{
+					S9xSA1CatchUp();
 					SA1.Cycles -= Timings.H_Max * 3;
+					SA1Wait.Until -= Timings.H_Max * 3;
+				}
 			}
 			else
 			{

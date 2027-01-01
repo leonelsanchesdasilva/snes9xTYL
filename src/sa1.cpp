@@ -192,6 +192,7 @@ uint8 S9xGetSA1 (uint32 address)
 			return ((Memory.FillRAM[0x2200] & 0x0f) | (Memory.FillRAM[0x2301] & 0xf0));
 
 		case 0x2302: // H counter (L)
+			S9xSA1CatchUp();
 			SA1.HTimerIRQPos = SA1.HCounter / ONE_DOT_CYCLE;
 			SA1.VTimerIRQPos = SA1.VCounter;
 			return ((uint8)  SA1.HTimerIRQPos);

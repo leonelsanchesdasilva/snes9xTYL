@@ -68,7 +68,7 @@ static void S9xSA1UpdateTimer (void);
 */
 
 #define IDLE_MAX_LENGTH		16	// instructions
-#define IDLE_MAX_BYTES		16
+#define IDLE_MAX_BYTES		SA1_WAIT_MAX_BYTES
 #define IDLE_PROBE_CALLS	8	// time slices until another place is tried
 #define IDLE_RETRY_CALLS	32	// time slices to wait after it was no idle loop
 
@@ -91,17 +91,16 @@ static struct
 	int			Mode;
 	int			Position;			// next instruction
 	int			Length;
-	int			Bytes;
 	int32		Round;				// cycles
 	bool		Timer;				// may it raise an interrupt?
 	int32		HMax, VMax;			// where its counters wrap around
 	uint32		ProbePC;
 	int			Calls;
 	uint16		Cycles[IDLE_MAX_LENGTH];
-	uint8		Value[IDLE_MAX_BYTES];
-	const uint8	*Byte[IDLE_MAX_BYTES];
 	struct SIdleState	State[IDLE_MAX_LENGTH + 1];	// before each instruction
 }	Idle;
+
+struct SSA1Wait	SA1Wait;
 
 static void IdleSaveState (struct SIdleState *s)
 {
@@ -126,6 +125,8 @@ static void IdleSaveState (struct SIdleState *s)
 // changes the state of the SA-1 CPU, its registers or its memory map.
 void S9xSA1LeaveIdleLoop (void)
 {
+	S9xSA1CatchUp();
+
 	if (Idle.Mode == IDLE_SKIPPING)
 	{
 		const struct SIdleState	*s = &Idle.State[Idle.Position];
@@ -149,12 +150,14 @@ void S9xSA1LeaveIdleLoop (void)
 	Idle.Mode = IDLE_NONE;
 	Idle.ProbePC = ~0;
 	Idle.Calls = 0;
+	SA1Wait.Active = FALSE;
 }
 
 // The same without changing the state, for when it has just been replaced
 void S9xSA1ForgetIdleLoop (void)
 {
 	Idle.Mode = IDLE_NONE;
+	SA1Wait.Pending = FALSE;
 	S9xSA1LeaveIdleLoop();
 }
 
@@ -162,15 +165,15 @@ void S9xSA1ForgetIdleLoop (void)
 // there are too many.
 static bool IdleWatch (const uint8 *p)
 {
-	for (int i = 0; i < Idle.Bytes; i++)
-		if (Idle.Byte[i] == p)
-			return (Idle.Value[i] == *p);
+	for (int i = 0; i < SA1Wait.Bytes; i++)
+		if (SA1Wait.Byte[i] == p)
+			return (SA1Wait.Value[i] == *p);
 
-	if (Idle.Bytes == IDLE_MAX_BYTES)
+	if (SA1Wait.Bytes == IDLE_MAX_BYTES)
 		return (false);
 
-	Idle.Byte[Idle.Bytes] = p;
-	Idle.Value[Idle.Bytes++] = *p;
+	SA1Wait.Byte[SA1Wait.Bytes] = p;
+	SA1Wait.Value[SA1Wait.Bytes++] = *p;
 	return (true);
 }
 
@@ -313,8 +316,8 @@ static bool IdleCheckInstruction (void)
 
 static inline bool IdleUnchanged (void)
 {
-	for (int i = 0; i < Idle.Bytes; i++)
-		if (*Idle.Byte[i] != Idle.Value[i])
+	for (int i = 0; i < SA1Wait.Bytes; i++)
+		if (*SA1Wait.Byte[i] != SA1Wait.Value[i])
 			return (false);
 	return (true);
 }
@@ -349,6 +352,29 @@ static inline void IdleSkip (int32 cycles)
 
 	SA1.Cycles = now;
 	Idle.Position = position;
+}
+
+// Adds up the time for which S9xSA1StillWaiting was true. Several small steps of
+// the H counter have the same result as a large one.
+void S9xSA1CatchUp (void)
+{
+	if (!SA1Wait.Pending)
+		return;
+	SA1Wait.Pending = FALSE;
+
+	IdleSkip(SA1Wait.Until);
+
+	int32	h = SA1.HCounter + SA1.Cycles - SA1.PrevCycles;
+
+	while (h >= Idle.HMax)
+	{
+		h -= Idle.HMax;
+		if (++SA1.VCounter >= Idle.VMax)
+			SA1.VCounter = 0;
+	}
+
+	SA1.HCounter = h;
+	SA1.PrevCycles = SA1.Cycles;
 }
 
 static void IdleRecord (int32 cycles)
@@ -392,6 +418,8 @@ static void SA1Run (void) __attribute__((noinline));
 
 void S9xSA1MainLoop (void)
 {
+	S9xSA1CatchUp();
+
 	if (Idle.Mode == IDLE_SKIPPING)
 	{
 		if (IdleUnchanged())
@@ -419,6 +447,9 @@ void S9xSA1MainLoop (void)
 
 				SA1.PrevCycles = SA1.Cycles;
 				SA1.TimerIRQLastState = FALSE;
+
+				SA1Wait.Until = cycles;
+				SA1Wait.Active = SA1.HCounter < Idle.HMax;
 				return;
 			}
 
@@ -517,7 +548,7 @@ static void SA1Run (void)
 		if (Registers.PBPC == Idle.ProbePC)
 		{
 			Idle.Mode = IDLE_RECORDING;
-			Idle.Length = Idle.Bytes = Idle.Round = 0;
+			Idle.Length = SA1Wait.Bytes = Idle.Round = 0;
 			IdleSaveState(&Idle.State[0]);
 		}
 		else
