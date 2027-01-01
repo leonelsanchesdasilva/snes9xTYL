@@ -140,6 +140,8 @@ extern struct SLineMatrixData LineMatrixData [240];
 
 void pspDrawTile16 (uint32 Tile, s32 x,s32 y, uint32 StartLine,
 	         uint32 LineCount,short realZ2);
+void pspDrawTileRow (const uint16 *left, const uint16 *right, uint32 column, int count, s32 x, s32 y,
+	         uint32 StartLine, uint32 LineCount, short Z1, short Z2, uint32 half);
 void pspDrawClippedTile16 (uint32 Tile, s32 x,s32 y,
 		        uint32 StartPixel, uint32 Width,
 		        uint32 StartLine, uint32 LineCount,short realZ2);
@@ -1321,46 +1323,12 @@ info(32,1,st);
 //sprintf(st,"count=%d;middle=%d",Count,Middle);count=256;middle=32
 //pgPrintBG(0,1,(31<<10)|(31<<5)|31,st);
 	    Count &= 7;
-	    for (int C = Middle; C > 0;/*sGP32 += 8*/Xt+=8 ,  Quot++, C--) {
-				Tile = READ_2BYTES(t);
-				GPUPack.GFX.Z1 = GPUPack.GFX.Z2 = depths [(Tile & 0x2000) >> 13];
-				//realZ1=(int)GPUPack.GFX.Z1;realZ2=(int)GPUPack.GFX.Z2;
-				short realZ2=(short)GPUPack.GFX.Z2;	
-				if (!BGTileSizeis8) {
-		    	if (Tile & H_FLIP) {
-						// Horizontal flip, but what about vertical flip ?
-						if (Tile & V_FLIP) {
-			    		// Both horzontal & vertical flip
-			    		pspDrawTile16_order (Tile + t2 + 1 - (Quot & 1), Xt,Yt,VirtAlign, Lines,realZ2);
-						} else {
-			    		// Horizontal flip only
-			    		pspDrawTile16_order (Tile + t1 + 1 - (Quot & 1), Xt,Yt,VirtAlign, Lines,realZ2);
-						}
-		    	} else {
-						// No horizontal flip, but is there a vertical flip ?
-						if (Tile & V_FLIP) {
-			    		// Vertical flip only
-			    		pspDrawTile16_order (Tile + t2 + (Quot & 1), Xt,Yt,VirtAlign, Lines,realZ2);
-						} else {
-			    		// Normal unflipped
-			    		pspDrawTile16_order (Tile + t1 + (Quot & 1), Xt,Yt,VirtAlign, Lines,realZ2);
-						}
-		    	}
-				} else {
-		    	pspDrawTile16_order (Tile, Xt,Yt, VirtAlign, Lines,realZ2);		
-				}
-		
-				if (BGTileSizeis8) {
-		    		t++;
-		    		if (Quot == 31) t = b2;
-		    		else if (Quot == 63)
-						t = b1;
-				} else {
-		    		t += Quot & 1;
-		    		if (Quot == 63) t = b2;
-		    		else if (Quot == 127)
-						t = b1;
-				}
+	    if (Middle > 0) {
+				pspDrawTileRow (b1,b2, Quot, Middle, Xt,Yt, VirtAlign, Lines, Z1,Z2, t1);
+				Xt += Middle * 8;
+				Quot += Middle;
+				if (BGTileSizeis8) t = ((Quot & 32) ? b2 : b1) + (Quot & 31);
+				else t = ((Quot & 64) ? b2 : b1) + ((Quot >> 1) & 31);
 	    }
 	    // Right-hand edge clipped tiles
 	    if (Count) {

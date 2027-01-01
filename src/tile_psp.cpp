@@ -424,6 +424,130 @@ void pspDrawTile16 (uint32 Tile, s32 x,s32 y, uint32 StartLine,uint32 LineCount,
 		pspAddSprite(Tile, u, v, x, x + 8, y, 0, 8, StartLine, LineCount, realZ2);
 }
 
+// For tiles that are not in the cache yet
+static bool __attribute__((noinline)) pspFindNewTile (uint32 Tile, uint32 &u, uint32 &v)
+{
+	return pspFindTile<false>(Tile, u, v);
+}
+
+// Draws count whole tiles of a background row the way pspDrawTile16 does. left
+// and right are the same row in the two halves of the tile map, and column is the
+// first tile in them, counted in 8 pixels. Tiles of 16 pixels consist of 4, and
+// half is 16 if the row is in the lower half of them.
+template<bool LARGE>
+static inline void pspDrawRow (const uint16 *left, const uint16 *right, uint32 column, int count, s32 x, s32 y,
+	uint32 StartLine, uint32 LineCount, short Z1, short Z2, uint32 half)
+{
+	typedef uint32 __attribute__((may_alias)) vertex_word_t;
+
+	const int		cache_num = current_bitshift;
+	tile_cache_t	**cache = tile_cache_ptr[cache_num];
+	const uint32	first = GPUPack.BG.TileAddress >> GPUPack.BG.TileShift;
+	const uint32	last = 0xffff >> GPUPack.BG.TileShift;
+	const uint32	mask = GPUPack.BG.DirectColourMode ? 0 : GPUPack.BG.PaletteMask;
+	const uint32	shift = GPUPack.BG.PaletteShift;
+	const uint32	base = ((GPUPack.BG.DirectColourMode ? 0 : GPUPack.BG.StartPalette) << 14) | (cache_num << 12);
+	const s32		now = render_timestamp;
+	vertex_word_t	*w = (vertex_word_t *) vertices_ptr[cache_num];
+	vertex_word_t	*end = (vertex_word_t *) vertices_end[cache_num];
+	uint32			previous = 0xffffffff;		// not a tile
+	bool			visible = false;
+	uint32			w0 = 0, w2 = 0, v1 = 0, w4 = 0;
+
+	for (; count > 0; count--, x += 8, column++)
+	{
+		uint32	Tile;
+
+		if (LARGE)
+		{
+			const uint32	entry = ((column & 64) ? right : left)[(column >> 1) & 31];
+
+			// The additions may carry over to the flags
+			Tile = entry + ((entry & V_FLIP) ? 16 - half : half) + ((entry & H_FLIP) ? 1 - (column & 1) : (column & 1));
+			Tile |= (entry & 0x2000) << 16;
+		}
+		else
+			Tile = ((column & 32) ? right : left)[column & 31];
+
+		if (Tile != previous)
+		{
+			const uint32	key = ((first + (Tile & 0x3ff)) & last) | (base + ((((Tile >> 10) & mask) << shift) << 14));
+			tile_cache_t	*p = cache[key & TILE_HASH_MASK];
+			uint32			u, v;
+
+			previous = Tile;
+			while (p && p->key != key)
+				p = p->next;
+
+			if (p)
+			{
+				p->used = now;
+				visible = p->tile_type != BLANK_TILE;
+				u = (p->text_idx & 63) << 3;
+				v = (p->text_idx >> 6) << 3;
+			}
+			else
+				visible = pspFindNewTile(Tile, u, v);
+
+			if (!visible)
+				continue;
+
+			const uint32	z = (uint16) ((Tile & (LARGE ? 0x20000000 : 0x2000)) ? Z2 : Z1);
+			uint32			u1;
+
+			if (Tile & H_FLIP)
+			{
+				u1 = u;
+				u += 8;
+			}
+			else
+				u1 = u + 8;
+
+			if (Tile & V_FLIP)
+			{
+				v += 8 - StartLine;
+				v1 = v - LineCount;
+			}
+			else
+			{
+				v += StartLine;
+				v1 = v + LineCount;
+			}
+
+			w0 = u | (v << 16);
+			w2 = z | (u1 << 16);
+			w4 = (uint16) (y + LineCount) | (z << 16);
+		}
+		else
+		if (!visible)
+			continue;
+
+		if (w == end)
+		{
+			debug_log("!!ran out of vertices !!");
+			break;
+		}
+
+		w[0] = w0;
+		w[1] = (uint16) x | ((uint32) y << 16);
+		w[2] = w2;
+		w[3] = v1 | ((uint32) (x + 8) << 16);
+		w[4] = w4;
+		w += 5;
+	}
+
+	vertices_ptr[cache_num] = (struct Vertex *) w;
+}
+
+void pspDrawTileRow (const uint16 *left, const uint16 *right, uint32 column, int count, s32 x, s32 y,
+	uint32 StartLine, uint32 LineCount, short Z1, short Z2, uint32 half)
+{
+	if (GPUPack.BG.TileSize == 8)
+		pspDrawRow<false>(left, right, column, count, x, y, StartLine, LineCount, Z1, Z2, half);
+	else
+		pspDrawRow<true>(left, right, column, count, x, y, StartLine, LineCount, Z1, Z2, half);
+}
+
 void pspDrawClippedTile16 (uint32 Tile, s32 x,s32 y,uint32 StartPixel, uint32 Width,uint32 StartLine, uint32 LineCount,short realZ2) {
 	uint32 u, v;
 	if (pspFindTile<false>(Tile, u, v))
