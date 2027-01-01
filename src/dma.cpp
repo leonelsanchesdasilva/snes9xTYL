@@ -25,15 +25,15 @@ extern SPC7110	s7emu;
 
 static uint8	sdd1_decode_buffer[0x10000];
 
-static inline bool8 addCyclesInDMA (uint8);
+static inline bool8 addCyclesInDMA (uint8, int32 bytes = 1);
 static inline bool8 HDMAReadLineCount (int);
 
 
-static inline bool8 addCyclesInDMA (uint8 dma_channel)
+static inline bool8 addCyclesInDMA (uint8 dma_channel, int32 bytes)
 {
 	// Add 8 cycles per byte, sync APU, and do HC related events.
 	// If HDMA was done in S9xDoHEventProcessing(), check if it used the same channel as DMA.
-	ADD_CYCLES(SLOW_ONE_CYCLE);
+	ADD_CYCLES(bytes * SLOW_ONE_CYCLE);
 	while (CPU.Cycles >= CPU.NextEvent)
 		S9xDoHEventProcessing();
 
@@ -52,10 +52,113 @@ static inline bool8 addCyclesInDMA (uint8 dma_channel)
 	return (TRUE);
 }
 
+// How many of the next bytes can be written before looking at the H-events. The
+// last one of them may trigger an event, which happens after it is written.
+static inline int32 DMAChunk (int32 count)
+{
+	int32	room = (CPU.NextEvent - CPU.Cycles + SLOW_ONE_CYCLE - 1) / SLOW_ONE_CYCLE;
+
+	if (CPU.HDMARanInDMA || room < 1)
+		return (1);
+
+	return (count < room ? count : room);
+}
+
+// The following transfer count bytes, which must come from DMAChunk, to one
+// register. Most sprites and colours are the same as in the previous frame.
+
+static void DMAChunkToOAM (const uint8 *src, int32 inc, int32 count)
+{
+	while (count > 0)
+	{
+		int32	bytes = 1;
+
+		if (inc == 1 && count >= 4 && !((PPU.OAMFlip & 1) | (PPU.OAMAddr & 0x101)) && !PPU.OAMPriorityRotation)
+		{
+			const uint8	*oam = &PPU.OAMData[PPU.OAMAddr << 1];
+
+			bytes = 4;
+			if (!((src[0] ^ oam[0]) | (src[1] ^ oam[1]) | (src[2] ^ oam[2]) | (src[3] ^ oam[3])))
+			{
+				PPU.OAMWriteRegister = src[2] | (src[3] << 8);
+				PPU.OAMAddr += 2;
+				src += 4;
+				count -= 4;
+				continue;
+			}
+		}
+
+		count -= bytes;
+		do
+		{
+			REGISTER_2104(*src);
+			src += inc;
+		} while (--bytes > 0);
+	}
+}
+
+static void DMAChunkToCGRAM (const uint8 *src, int32 inc, int32 count)
+{
+	while (count > 0)
+	{
+		int32	bytes = 1;
+
+		if (inc == 1 && count >= 2 && !PPU.CGFLIP)
+		{
+			bytes = 2;
+			if (PPU.CGDATA[PPU.CGADD] == (src[0] | ((src[1] & 0x7f) << 8)))
+			{
+				PPU.CGSavedByte = src[0];
+				PPU.CGADD++;
+				src += 2;
+				count -= 2;
+				continue;
+			}
+		}
+
+		count -= bytes;
+		do
+		{
+			REGISTER_2122(*src);
+			src += inc;
+		} while (--bytes > 0);
+	}
+}
+
+static void DMAChunkToWRAM (const uint8 *src, int32 inc, int32 count)
+{
+	if (inc < 0)
+	{
+		for (; count > 0; count--, src--)
+			REGISTER_2180(*src);
+		return;
+	}
+
+	while (count > 0)
+	{
+		int32	bytes = 0x20000 - PPU.WRAM;
+
+		if (bytes > count)
+			bytes = count;
+
+		if (inc)
+		{
+			memcpy(&Memory.RAM[PPU.WRAM], src, bytes);
+			src += bytes;
+		}
+		else
+			memset(&Memory.RAM[PPU.WRAM], *src, bytes);
+
+		PPU.WRAM = (PPU.WRAM + bytes) & 0x1ffff;
+		count -= bytes;
+	}
+}
+
 // Transfers words to $2118/$2119 for as long as no H-event is due, which is the
 // only thing that could change the outcome of a byte by byte transfer. Returns
-// the number of bytes transferred, which is even.
-static int32 DMAWordsToVRAM (const uint8 *src, int32 count)
+// the number of bytes transferred, which is even. inc is 1, or 0 to fill VRAM
+// with the same byte.
+static int32 DMAWordsToVRAM (const uint8 *src, int32 inc, int32 count)
 {
 	int32	room = (CPU.NextEvent - CPU.Cycles - 1) / SLOW_ONE_CYCLE;
 
@@ -68,7 +171,7 @@ static int32 DMAWordsToVRAM (const uint8 *src, int32 count)
 		return (0);
 	count &= ~1;
 
-	OpenBus = src[count - 1];
+	OpenBus = inc ? src[count - 1] : src[0];
 	ADD_CYCLES(count * SLOW_ONE_CYCLE);
 
 	int32	words = count >> 1;
@@ -82,6 +185,44 @@ static int32 DMAWordsToVRAM (const uint8 *src, int32 count)
 		return (count);
 
 	typedef uint32 __attribute__((may_alias))	uint32_a;
+
+	if (!inc)
+	{
+		uint32	fill = src[0] * 0x01010101;
+
+		while (words > 0)
+		{
+			uint32	a = (address << 1) & 0xffff;
+			uint8	*dst = &Memory.VRAM[a];
+
+			if (step == 1 && words >= 8 && !(a & 15))
+			{
+				uint32_a	*d = (uint32_a *) dst;
+
+				if ((fill ^ d[0]) | (fill ^ d[1]) | (fill ^ d[2]) | (fill ^ d[3]))
+				{
+					d[0] = d[1] = d[2] = d[3] = fill;
+					S9xMarkVRAM(a);
+				}
+
+				address += 8;
+				words -= 8;
+			}
+			else
+			{
+				if (dst[0] != (uint8) fill || dst[1] != (uint8) fill)
+				{
+					dst[0] = dst[1] = (uint8) fill;
+					S9xMarkVRAM(a);
+				}
+
+				address += step;
+				words--;
+			}
+		}
+
+		return (count);
+	}
 
 	while (words > 0)
 	{
@@ -460,11 +601,11 @@ bool8 S9xDoDMA (uint8 Channel)
 			(d->ABank == 0x7e || d->ABank == 0x7f || (!(d->ABank & 0x40) && d->AAddress < 0x2000)));
 
 		// 8 cycles per byte
-		#define	UPDATE_COUNTERS \
-			d->TransferBytes--; \
-			d->AAddress += inc; \
-			p += inc; \
-			if (!addCyclesInDMA(Channel)) \
+		#define	UPDATE_COUNTERS_N(n) \
+			d->TransferBytes -= (n); \
+			d->AAddress += inc * (n); \
+			p += inc * (n); \
+			if (!addCyclesInDMA(Channel, n)) \
 			{ \
 				CPU.InDMA = FALSE; \
 				CPU.InDMAorHDMA = FALSE; \
@@ -472,6 +613,8 @@ bool8 S9xDoDMA (uint8 Channel)
 				CPU.CurrentDMAorHDMAChannel = -1; \
 				return (FALSE); \
 			}
+
+		#define	UPDATE_COUNTERS	UPDATE_COUNTERS_N(1)
 
 		while (1)
 		{
@@ -641,10 +784,12 @@ bool8 S9xDoDMA (uint8 Channel)
 						case 0x04: // OAMDATA
 							do
 							{
-								Work = *(base + p);
-								REGISTER_2104(Work);
-								UPDATE_COUNTERS;
-							} while (--count > 0);
+								int32	n = DMAChunk(count);
+
+								DMAChunkToOAM(base + p, inc, n);
+								UPDATE_COUNTERS_N(n);
+								count -= n;
+							} while (count > 0);
 
 							break;
 
@@ -695,10 +840,12 @@ bool8 S9xDoDMA (uint8 Channel)
 						case 0x22: // CGDATA
 							do
 							{
-								Work = *(base + p);
-								REGISTER_2122(Work);
-								UPDATE_COUNTERS;
-							} while (--count > 0);
+								int32	n = DMAChunk(count);
+
+								DMAChunkToCGRAM(base + p, inc, n);
+								UPDATE_COUNTERS_N(n);
+								count -= n;
+							} while (count > 0);
 
 							break;
 
@@ -707,10 +854,12 @@ bool8 S9xDoDMA (uint8 Channel)
 							{
 								do
 								{
-									Work = *(base + p);
-									REGISTER_2180(Work);
-									UPDATE_COUNTERS;
-								} while (--count > 0);
+									int32	n = DMAChunk(count);
+
+									DMAChunkToWRAM(base + p, inc, n);
+									UPDATE_COUNTERS_N(n);
+									count -= n;
+								} while (count > 0);
 							}
 							else
 							{
@@ -746,13 +895,13 @@ bool8 S9xDoDMA (uint8 Channel)
 								default:
 								while (count > 1)
 								{
-									if (inc == 1)
+									if (inc >= 0)
 									{
-										int32	done = DMAWordsToVRAM(base + p, count);
+										int32	done = DMAWordsToVRAM(base + p, inc, count);
 
 										d->TransferBytes -= done;
-										d->AAddress += done;
-										p += done;
+										d->AAddress += inc * done;
+										p += inc * done;
 										count -= done;
 										if (count <= 1)
 											break;
@@ -961,6 +1110,7 @@ bool8 S9xDoDMA (uint8 Channel)
 		}
 
 		#undef UPDATE_COUNTERS
+		#undef UPDATE_COUNTERS_N
 	}
     else
     {

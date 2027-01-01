@@ -29,7 +29,8 @@ _Z11S9xMainLoopv
 _Z21S9xDoHEventProcessingv
 _Z17pspDrawBackgroundmmhh
 _Z23S9xUpdateCheatsInMemoryv
-_ZL14DMAWordsToVRAMPKhl
+_ZL14DMAWordsToVRAMPKhll
+_ZL15DMAChunkToCGRAMPKhll
 _ZL6Op24M1v
 _ZL6OpE4X1v
 sa1cpu:_ZL6OpADM0v
