@@ -137,7 +137,9 @@ class Resampler
         {
             buffer[end] = l;
             buffer[end + 1] = r;
-            end = (end + 2) % buffer_size;
+            end += 2;
+            if (end >= buffer_size)
+                end = 0;
         }
     }
 

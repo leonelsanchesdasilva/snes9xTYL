@@ -11,12 +11,14 @@ void DSP::power()
 {
   spc_dsp.init(smp.apuram);
   spc_dsp.reset();
+  smp.update_dsp_clock();
   clock = 0;
 }
 
 void DSP::reset()
 {
   spc_dsp.soft_reset();
+  smp.update_dsp_clock();
   clock = 0;
 }
 

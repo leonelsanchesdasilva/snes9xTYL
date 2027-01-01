@@ -21,8 +21,81 @@ SMP smp;
 #include "memory.cpp"
 #include "timing.cpp"
 
+static inline int min(int a, int b) { return a < b ? a : b; }
+
 void SMP::enter() {
+  if(clock >= 0) return;
+
+  if(idle.period) skip_idle();
+  else if(idle.watching || (uint16)(regs.pc - idle.last_pc + 24) < 48) watch_idle();
+  idle.last_pc = regs.pc;
+
   while(clock < 0) op_step();
+}
+
+// Skips whole passes, so this may be in the middle of one, or even of an opcode.
+void SMP::skip_idle() {
+  if(timers_counted & idle.timers) {
+    wake();
+    return;
+  }
+
+  // The opcodes that start before clock 0 and before the next count
+  update_timers();
+  int clocks = -clock;
+  if(idle.timers & 1) clocks = min(clocks, timer0.clocks_to_count());
+  if(idle.timers & 2) clocks = min(clocks, timer1.clocks_to_count());
+  if(idle.timers & 4) clocks = min(clocks, timer2.clocks_to_count());
+  clocks--;
+
+  if(clocks >= idle.period) {
+    clock += clocks - clocks % idle.period;
+    update_timers();
+  }
+}
+
+// Runs opcodes until the program is back in the same state, or has done something
+// that makes this unlikely. It may take several calls.
+void SMP::watch_idle() {
+  const int start = clock;
+
+  if(!idle.watching) {
+    while(opcode_cycle && clock < 0) op_step();
+    if(clock >= 0) return;
+
+    idle.watching = true;
+    idle.changed = false;
+    idle.opcodes = 0;
+    idle.clocks = start - clock;
+    idle.timers = idle.blocks = 0;
+    idle.pc = regs.pc;
+    idle.sp = regs.sp;
+    idle.ya = regs.ya;
+    idle.x = regs.x;
+    idle.p = regs.p;
+    timers_counted = 0;
+  }
+
+  while(clock < 0) {
+    op_step();
+
+    if(idle.changed || ++idle.opcodes > 64) {
+      idle.watching = false;
+      return;
+    }
+
+    if(regs.pc == idle.pc && opcode_cycle == 0 && regs.ya == idle.ya && regs.x == idle.x &&
+       regs.sp == idle.sp && (unsigned) regs.p == idle.p) {
+      idle.watching = false;
+      // The DSP must not write to the RAM of the loop
+      if((timers_counted & idle.timers) || (dsp.spc_dsp.echo_blocks() & idle.blocks)) return;
+      idle.period = idle.clocks + clock - start;
+      skip_idle();
+      return;
+    }
+  }
+
+  idle.clocks += clock - start;
 }
 
 void SMP::power() {
@@ -63,6 +136,9 @@ void SMP::reset() {
   timer0.stage1_ticks = timer1.stage1_ticks = timer2.stage1_ticks = 0;
   timer0.stage2_ticks = timer1.stage2_ticks = timer2.stage2_ticks = 0;
   timer0.stage3_ticks = timer1.stage3_ticks = timer2.stage3_ticks = 0;
+
+  update_dsp_clock();
+  clock_changed();
 }
 
 SMP::SMP() {

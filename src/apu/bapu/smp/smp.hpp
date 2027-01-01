@@ -79,23 +79,67 @@ public:
     uint8 stage2_ticks;
     uint8 stage3_ticks;
 
-    inline void tick();
-    inline void tick(unsigned clocks);
+    inline bool advance(unsigned clocks);
+    inline int clocks_to_count() const;
   };
 
   Timer<128> timer0;
   Timer<128> timer1;
   Timer< 16> timer2;
 
-  inline void tick();
-  inline void tick(unsigned clocks);
+  // stage1_ticks are only up to date at timer_base. At timer_clock, the first
+  // of them is complete.
+  int32 timer_base, timer_clock;
+  unsigned timers_counted;	// bit n: stage3_ticks of timer n went up
+
+  // dsp.clock is only up to date at this clock
+  int32 dsp_base;
+
+  // A program that waits for a timer or for the main CPU repeats the same
+  // opcodes. Once a pass through such a loop has changed nothing, the next ones
+  // won't either, until a timer or a port does. They are skipped.
+  struct Idle {
+    int period;		// clocks of a pass, or 0
+    bool watching;	// whether a pass is being watched, since start
+    bool changed;	// it did something that the next one may not do
+    int opcodes, clocks;
+    unsigned timers;	// those it reads
+    unsigned blocks;	// bit n: it uses RAM at n * 2 KB
+    uint16 last_pc;	// at the end of the last call
+    uint16 pc, ya;
+    uint8 sp, x;
+    unsigned p;
+  } idle;
+
+  // Time passes for the main CPU
+  inline void run_for(int clocks) {
+    clock -= clocks;
+    timer_base -= clocks;
+    timer_clock -= clocks;
+    dsp_base -= clocks;
+  }
+
+  // The main CPU has changed a port
+  inline void wake() { idle.period = 0; idle.watching = false; }
+
+  void update_timers();
+  void update_dsp_clock();
+  void clock_changed();		// call after setting clock or the timers
+
+  void skip_idle();
+  void watch_idle();
+
+  alwaysinline void tick();
+  alwaysinline void tick(unsigned clocks);
   alwaysinline void op_io();
   alwaysinline void op_io(unsigned clocks);
-  debugvirtual alwaysinline uint8 op_read(uint16 addr);
-  debugvirtual alwaysinline void op_write(uint16 addr, uint8 data);
-  debugvirtual alwaysinline void op_step();
-  alwaysinline void op_writestack(uint8 data);
-  alwaysinline uint8 op_readstack();
+  uint8 read(uint16 addr);
+  void write(uint16 addr, uint8 data);
+  uint8 readstack();
+  void writestack(uint8 data);
+  void watch_read(uint16 addr);
+  void watch_write(uint16 addr, uint8 data);
+  void op_step();
   static const unsigned cycle_count_table[256];
   uint64 cycle_table_cpu[256];
   unsigned cycle_table_dsp[256];

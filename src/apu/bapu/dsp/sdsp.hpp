@@ -9,6 +9,7 @@ public:
   }
 
   inline void synchronize (void) {
+    smp.update_dsp_clock ();
     if (clock) {
       spc_dsp.run (clock);
       clock = 0;

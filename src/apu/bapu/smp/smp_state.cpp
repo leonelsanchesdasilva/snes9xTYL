@@ -71,6 +71,9 @@ void SMP::save_spc (uint8 *block) {
 
 
 void SMP::save_state(uint8 **block) {
+  update_timers();
+  update_dsp_clock();
+
   uint8 *ptr = *block;
   memcpy(ptr, apuram, 64 * 1024);
   ptr += 64 * 1024;
@@ -190,6 +193,8 @@ void SMP::load_state(uint8 **block) {
   INT32(sp);
   INT32(ya);
   INT32(bit);
+
+  clock_changed();
 
   *block = ptr;
 }

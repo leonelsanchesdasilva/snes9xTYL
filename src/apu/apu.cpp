@@ -260,7 +260,11 @@ uint8 S9xAPUReadPort(int port)
 void S9xAPUWritePort(int port, uint8 byte)
 {
     S9xAPUExecute();
-    SNES::cpu.port_write(port & 3, byte);
+    if (SNES::cpu.port_read(port) != byte)
+    {
+        SNES::cpu.port_write(port & 3, byte);
+        SNES::smp.wake();
+    }
 }
 
 void S9xAPUSetReferenceTime(int32 cpucycles)
@@ -275,7 +279,7 @@ void S9xAPUExecute(void)
 
     int cycles = S9xAPUGetClock(CPU.Cycles);
     spc::remainder = S9xAPUGetClockRemainder(CPU.Cycles);
-    SNES::smp.clock -= cycles;
+    SNES::smp.run_for(cycles);
     SNES::smp.enter();
 
     S9xAPUSetReferenceTime(CPU.Cycles);
@@ -472,6 +476,7 @@ void S9xAPULoadBlarggState(uint8 *oldblock)
 
     // blargg stores CPUIx in regs_in
     memcpy(SNES::cpu.registers, regs_in + 4, 4);
+    SNES::smp.clock_changed();
 }
 
 bool8 S9xSPCDump(const char *filename)

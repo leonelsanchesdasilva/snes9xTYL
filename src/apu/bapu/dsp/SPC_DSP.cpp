@@ -517,23 +517,6 @@ inline int SPC_DSP::interpolate( voice_t const* v )
 
 int const simple_counter_range = 2048 * 5 * 3; // 30720
 
-static unsigned const counter_rates [32] =
-{
-   simple_counter_range + 1, // never fires
-          2048, 1536,
-	1280, 1024,  768,
-	 640,  512,  384,
-	 320,  256,  192,
-	 160,  128,   96,
-	  80,   64,   48,
-	  40,   32,   24,
-	  20,   16,   12,
-	  10,    8,    6,
-	   5,    4,    3,
-	         2,
-	         1
-};
-
 static unsigned const counter_offsets [32] =
 {
 	  1, 0, 1040,
@@ -561,9 +544,32 @@ inline void SPC_DSP::run_counters()
 		m.counter = simple_counter_range - 1;
 }
 
-inline unsigned SPC_DSP::read_counter( int rate )
+// 2^32 / rate, rounded up. With it, n % rate == 0 takes one multiplication
+// for n and rates below 2^16.
+#define INV( rate ) (0xFFFFFFFFu / (rate) + 1)
+static unsigned const counter_inverse [32] =
 {
-	return ((unsigned) m.counter + counter_offsets [rate]) % counter_rates [rate];
+	INV( simple_counter_range + 1 ),
+	           INV( 2048 ), INV( 1536 ),
+	INV( 1280 ), INV( 1024 ), INV( 768 ),
+	INV( 640 ), INV( 512 ), INV( 384 ),
+	INV( 320 ), INV( 256 ), INV( 192 ),
+	INV( 160 ), INV( 128 ), INV( 96 ),
+	INV( 80 ), INV( 64 ), INV( 48 ),
+	INV( 40 ), INV( 32 ), INV( 24 ),
+	INV( 20 ), INV( 16 ), INV( 12 ),
+	INV( 10 ), INV( 8 ), INV( 6 ),
+	INV( 5 ), INV( 4 ), INV( 3 ),
+	           INV( 2 ),
+	           INV( 1 )
+};
+#undef INV
+
+// Whether the counter is at a multiple of the rate
+inline bool SPC_DSP::counter_fires( int rate )
+{
+	unsigned const inverse = counter_inverse [rate];
+	return ((unsigned) m.counter + counter_offsets [rate]) * inverse <= inverse - 1;
 }
 
 
@@ -643,7 +649,7 @@ inline void SPC_DSP::run_envelope( voice_t* const v )
 				v->env_mode = env_decay;
 		}
 
-		if ( !read_counter( rate ) )
+		if ( env != v->env && counter_fires( rate ) )
 			v->env = env; // nothing else is controlled by the counter
 	}
 }
@@ -740,7 +746,7 @@ MISC_CLOCK( 30 )
 	run_counters();
 
 	// Noise
-	if ( !read_counter( REG(flg) & 0x1F ) )
+	if ( counter_fires( REG(flg) & 0x1F ) )
 	{
 		int feedback = (m.noise << 13) ^ (m.noise << 14);
 		m.noise = (feedback & 0x4000) ^ (m.noise >> 1);
@@ -820,6 +826,12 @@ inline VOICE_CLOCK( V3c )
 	}
 
 	// Gaussian interpolation
+	if ( v->env == 0 )
+	{
+		m.t_output = 0;
+		v->t_envx_out = 0;
+	}
+	else
 	{
 		int output = interpolate( v );
 
@@ -860,6 +872,9 @@ inline VOICE_CLOCK( V3c )
 
 inline void SPC_DSP::voice_output( voice_t const* v, int ch )
 {
+	if ( m.t_output == 0 )
+		return;
+
 	// Apply left/right volume
 	int amp = (m.t_output * (int8_t) VREG(v->regs,voll + ch)) >> 7;
 	amp *= ((stereo_switch & (1 << (v->voice_number + ch * voice_count))) ? 1 : 0);
@@ -1215,6 +1230,28 @@ void SPC_DSP::init( void* ram_64k )
 
 		blargg_verify_byte_order();
 	#endif
+}
+
+unsigned SPC_DSP::echo_blocks() const
+{
+	if ( Settings.SeparateEchoBuffer || (m.t_echo_enabled & m.regs [r_flg] & 0x20) )
+		return 0;
+
+	// Registers that are not in use yet count too
+	int length = (m.regs [r_edl] & 0x0F) * 0x800;
+	if ( length < m.echo_length )
+		length = m.echo_length;
+
+	unsigned blocks = 0;
+	for ( int offset = 0; offset <= length; offset += 0x800 )
+	{
+		for ( int end = 0; end < 0x800; end += 0x7FF )
+		{
+			blocks |= 1u << ((m.t_esa * 0x100 + offset + end) >> 11 & 31);
+			blocks |= 1u << ((m.regs [r_esa] * 0x100 + offset + end) >> 11 & 31);
+		}
+	}
+	return blocks;
 }
 
 void SPC_DSP::soft_reset_common()

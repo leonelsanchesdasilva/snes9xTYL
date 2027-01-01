@@ -76,6 +76,9 @@ public:
 	void    set_spc_snapshot_callback( void (*callback) (void) );
 	void    dump_spc_snapshot( void );
 	void    set_stereo_switch( int );
+
+	// Parts of 2 KB of the RAM that the echo may be written to, one bit each
+	unsigned echo_blocks() const;
 	uint8_t reg_value( int, int );
 	int     envx_value( int );
 
@@ -211,7 +214,7 @@ private:
 
 	void init_counter();
 	void run_counters();
-	unsigned read_counter( int rate );
+	bool counter_fires( int rate );
 
 	int  interpolate( voice_t const* v );
 	void run_envelope( voice_t* const v );
