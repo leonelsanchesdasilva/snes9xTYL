@@ -823,7 +823,38 @@ uint8 S9xSA1GetByte (uint32 address)
 	}
 }
 
+static uint16 GetWordSlow (uint32, s9xwrap_t) __attribute__((noinline));
+static void SetWordSlow (uint16, uint32, s9xwrap_t, s9xwriteorder_t) __attribute__((noinline));
+
+// Most words are in plain memory, and both bytes are in the same page
 uint16 S9xSA1GetWord (uint32 address, s9xwrap_t w)
+{
+	uint8	*p = SA1.Map[(address & 0xffffff) >> MEMMAP_SHIFT];
+
+	if ((address & 0xff) != 0xff)
+	{
+		int32	cycles = SA1.MemSpeed << 1;
+
+		if (p >= (uint8 *) CMemory::MAP_LAST)
+			p += address & 0xffff;
+		else
+		if (p == (uint8 *) CMemory::MAP_BWRAM)
+		{
+			p = SA1.BWRAM + (address & 0x1fff);
+			cycles = ONE_CYCLE * 4;
+		}
+		else
+			return (GetWordSlow(address, w));
+
+		SA1.Cycles += cycles;
+		SA1OpenBus = p[0];
+		return (p[0] | (p[1] << 8));
+	}
+
+	return (GetWordSlow(address, w));
+}
+
+static uint16 GetWordSlow (uint32 address, s9xwrap_t w)
 {
 	PC_t	a;
 
@@ -913,6 +944,31 @@ void S9xSA1SetByte (uint8 byte, uint32 address)
 }
 
 void S9xSA1SetWord (uint16 Word, uint32 address, enum s9xwrap_t w, enum s9xwriteorder_t o)
+{
+	uint8	*p = SA1.WriteMap[(address & 0xffffff) >> MEMMAP_SHIFT];
+
+	if ((address & 0xff) != 0xff)
+	{
+		if (p >= (uint8 *) CMemory::MAP_LAST)
+			p += address & 0xffff;
+		else
+		if (p == (uint8 *) CMemory::MAP_BWRAM)
+			p = SA1.BWRAM + (address & 0x1fff);
+		else
+		{
+			SetWordSlow(Word, address, w, o);
+			return;
+		}
+
+		p[0] = (uint8) Word;
+		p[1] = Word >> 8;
+		return;
+	}
+
+	SetWordSlow(Word, address, w, o);
+}
+
+static void SetWordSlow (uint16 Word, uint32 address, s9xwrap_t w, s9xwriteorder_t o)
 {
 	PC_t	a;
 
