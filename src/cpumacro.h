@@ -95,13 +95,13 @@ static void Op##OP (void) \
 #define mOPM(OP, ADDR, WRAP, FUNC) \
 mOPC(OP, Memory, ADDR, WRAP, FUNC)
 
-// Taken branch 2 to 10 bytes backwards: maybe a loop polling memory.
+// Jump a few bytes backwards: maybe a loop polling memory.
 #ifdef SA1_OPCODES
-#define CHECK_IDLE_LOOP(TARGET)
+#define CHECK_IDLE_LOOP(TARGET, LENGTH)
 #else
-#define CHECK_IDLE_LOOP(TARGET) \
-	if ((uint32) (Registers.PCw - (TARGET)) - 2 <= 8) \
-		S9xCheckIdleLoop(TARGET)
+#define CHECK_IDLE_LOOP(TARGET, LENGTH) \
+	if ((uint32) (Registers.PCw - (TARGET)) - (LENGTH) <= 20) \
+		S9xCheckIdleLoop(TARGET, LENGTH)
 #endif
 
 #define bOP(OP, REL, COND, CHK, E) \
@@ -118,7 +118,7 @@ static void Op##OP (void) \
 			S9xSetPCBase(ICPU.ShiftedPB + newPC.W); \
 		else \
 		{ \
-			CHECK_IDLE_LOOP(newPC.W); \
+			CHECK_IDLE_LOOP(newPC.W, 2); \
 			Registers.PCw = newPC.W; \
 		} \
 	} \

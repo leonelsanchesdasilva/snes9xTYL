@@ -49,7 +49,9 @@ void S9xSoftReset (void);
 void S9xDoHEventProcessing (void);
 void S9xSkipToNextEvent (void);
 void S9xCheckDeadlock (void);
-void S9xCheckIdleLoop (uint16 target);
+void S9xCheckIdleLoop (uint16 target, int jumpLength);
+
+extern uint32	S9xInterruptCount;
 
 static inline void S9xUnpackStatus (void)
 {

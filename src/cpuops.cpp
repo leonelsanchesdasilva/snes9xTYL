@@ -2589,6 +2589,9 @@ static void Op00 (void)
 
 void S9xOpcode_IRQ (void)
 {
+#ifndef SA1_OPCODES
+	S9xInterruptCount++;
+#endif
 #ifdef DEBUGGER
 	if (CPU.Flags & TRACE_FLAG)
 	#ifdef SA1_OPCODES
@@ -2664,6 +2667,9 @@ void S9xOpcode_IRQ (void)
 
 void S9xOpcode_NMI (void)
 {
+#ifndef SA1_OPCODES
+	S9xInterruptCount++;
+#endif
 #ifdef DEBUGGER
 	if (CPU.Flags & TRACE_FLAG)
 	#ifdef SA1_OPCODES
@@ -2814,7 +2820,9 @@ static void Op5CSlow (void)
 
 static void Op4C (void)
 {
-	S9xSetPCBase(ICPU.ShiftedPB + ((uint16) Absolute(JUMP)));
+	uint16	target = Absolute(JUMP);
+	CHECK_IDLE_LOOP(target, 3);
+	S9xSetPCBase(ICPU.ShiftedPB + target);
 }
 
 static void Op4CSlow (void)

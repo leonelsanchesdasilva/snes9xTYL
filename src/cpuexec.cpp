@@ -44,79 +44,418 @@ void S9xSkipToNextEvent (void)
 	}
 }
 
-// True if the CPU itself (in an interrupt handler), DMA or an H-event is the
-// only thing that can change what this address reads as: work RAM, plus
-// $4210-$4212. APU ports and coprocessor-shared memory must not be added here.
-static inline bool IdleAddress (uint32 address)
-{
-	uint32	bank = (address >> 16) & 0xff;
+// Skips the rounds of loops that wait for something, without changing the timing.
+//
+// S9xCheckIdleLoop is called on taken short jumps backwards. A loop is accepted
+// if it has no other jump, only polls work RAM, $4210-$4212 or the SuperFX status,
+// and gives the same result when it runs again with the same memory: registers are
+// loaded in the loop before they are used, or never change in it. When a round ends
+// with the same registers and polled bytes as the one before, the next rounds do so
+// too, until a byte changes or an interrupt is due. Only whole rounds are skipped,
+// and the last one before that point runs as usual.
+//
+// Loops that only count a register down are skipped in the same way.
 
-	address &= 0xffff;
-	if (bank == 0x7e || bank == 0x7f)
-		return (true);
-	if (bank & 0x40)
-		return (false);
-	return (address < 0x2000 || (address >= 0x4210 && address <= 0x4212) || (Settings.SuperFX && address == 0x3030));
+#define IDLE_LOOPS			8		// remembered, by address
+#define IDLE_BUSY			32		// addresses of loops that do something
+#define IDLE_MAX_LENGTH		24		// bytes
+#define IDLE_MAX_POLLED		6		// bytes in work RAM
+
+enum { IDLE_REJECTED, IDLE_POLL, IDLE_DELAY };
+
+struct SIdleLoop
+{
+	const uint8	*End;				// after the jump, NULL if unused
+	uint16		Target;
+	uint8		Kind;
+	uint8		Length;				// without the jump
+	uint8		Polled;
+	bool8		PollsHardware;		// $4210-$4212
+	bool8		PollsGSU;
+	bool8		InROM;
+	bool8		Indexed;			// the polled addresses depend on X or Y
+	uint8		DB;
+	uint16		P, A, X, Y, D;		// when the last round ended
+	uint32		Flags;
+	int32		Cycles;
+	int32		V_Counter;
+	uint32		Frame;
+	uint32		Interrupts;
+	int32		Speed;
+	int32		Round;				// cycles, 0 if unknown
+	int32		LastRound;
+	uint8		Event;
+	uint8		Value[IDLE_MAX_POLLED];
+	const uint8	*Address[IDLE_MAX_POLLED];
+	uint8		Code[IDLE_MAX_LENGTH];
+};
+
+static struct SIdleLoop	IdleLoops[IDLE_LOOPS];
+static const uint8		*IdleBusy[IDLE_BUSY];
+uint32					S9xInterruptCount;
+
+void S9xForgetIdleLoops (void)
+{
+	for (int i = 0; i < IDLE_LOOPS; i++)
+		IdleLoops[i].End = NULL;
+	for (int i = 0; i < IDLE_BUSY; i++)
+		IdleBusy[i] = NULL;
 }
 
-// Called on a taken short backward branch. If the loop body only loads and
-// compares idle addresses, every pass gives the same result until the next
-// event, so go straight there. Any other instruction rejects the loop.
-void S9xCheckIdleLoop (uint16 target)
+// Adds the bytes at an address to those the loop polls. False if anything but the
+// CPU itself, DMA or an H-event can change them, or if reading has other effects.
+static bool IdlePoll (struct SIdleLoop *loop, uint32 address, bool word)
 {
-	if (!CPU.PCBase)
-		return;
-
-	const uint8	*body = CPU.PCBase + target;
-	int			left = (int) Registers.PCw - (int) target - 2;
-
-	while (left > 0)
+	for (int i = 0; i <= (word ? 1 : 0); i++, address++)
 	{
-		int		length;
-		uint32	address;
+		const uint32	bank = (address >> 16) & 0xff, offset = address & 0xffff;
+		const uint8		*p;
 
-		switch (*body)
+		if (bank == 0x7e || bank == 0x7f)
+			p = Memory.RAM + (address & 0x1ffff);
+		else
+		if (bank & 0x40)
+			return (false);
+		else
+		if (offset < 0x2000)
+			p = Memory.RAM + offset;
+		else
+		if (offset >= 0x4210 && offset <= 0x4212)
 		{
-			case 0x24: case 0xa4: case 0xa5: case 0xa6:		// BIT LDY LDA LDX dp
-			case 0xc4: case 0xc5: case 0xe4:				// CPY CMP CPX dp
+			loop->PollsHardware = TRUE;
+			continue;
+		}
+		else
+		if (Settings.SuperFX && (offset & ~1) == 0x3030)
+		{
+			loop->PollsGSU = TRUE;
+			p = Memory.FillRAM + offset;
+		}
+		else
+			return (false);
+
+		if (loop->Polled == IDLE_MAX_POLLED)
+			return (false);
+		loop->Address[loop->Polled] = p;
+		loop->Value[loop->Polled++] = *p;
+	}
+
+	return (true);
+}
+
+static uint8 IdleScan (struct SIdleLoop *loop, const uint8 *body)
+{
+	enum { A = 1, X = 2, Y = 4 };
+
+	const uint8	*end = body + loop->Length;
+	const uint8	*cleared[2];
+	int			clears = 0;
+	int			used = 0, loaded = 0;	// registers
+	bool		M = CheckMemory() != 0, I = CheckIndex() != 0;
+
+	loop->Polled = 0;
+	loop->PollsHardware = FALSE;
+	loop->PollsGSU = FALSE;
+	loop->Indexed = FALSE;
+
+	if (loop->Length == 1 && (*body == 0xca || *body == 0x88 || *body == 0x3a))	// DEX DEY DEC A
+		return (*end == 0xd0 ? IDLE_DELAY : IDLE_REJECTED);						// BNE
+
+	while (body < end)
+	{
+		const uint8		Op = *body;
+		const uint32	direct = (Registers.D.W + body[1]) & 0xffff;
+		const uint32	absolute = ICPU.ShiftedDB + (body[1] | (body[2] << 8));
+		uint32			address = 0;
+		int				length, use = 0, load = 0;
+		bool			poll = true, word = !M;
+
+		switch (Op)
+		{
+			case 0xa5: load = A; length = 2; address = direct; break;					// LDA dp
+			case 0xa6: load = X; length = 2; address = direct; word = !I; break;		// LDX dp
+			case 0xa4: load = Y; length = 2; address = direct; word = !I; break;		// LDY dp
+			case 0xad: load = A; length = 3; address = absolute; break;					// LDA abs
+			case 0xae: load = X; length = 3; address = absolute; word = !I; break;		// LDX abs
+			case 0xac: load = Y; length = 3; address = absolute; word = !I; break;		// LDY abs
+			case 0xaf: load = A; length = 4; address = body[1] | (body[2] << 8) | (body[3] << 16); break;	// LDA long
+			case 0xbd: load = A; use = X; length = 3; address = absolute + Registers.X.W; break;	// LDA abs,X
+			case 0xb9: load = A; use = Y; length = 3; address = absolute + Registers.Y.W; break;	// LDA abs,Y
+
+			case 0x24: case 0xc5: use = A; length = 2; address = direct; break;			// BIT CMP dp
+			case 0x05: case 0x25: use = load = A; length = 2; address = direct; break;	// ORA AND dp
+			case 0xe4: use = X; length = 2; address = direct; word = !I; break;			// CPX dp
+			case 0xc4: use = Y; length = 2; address = direct; word = !I; break;			// CPY dp
+			case 0x2c: case 0xcd: use = A; length = 3; address = absolute; break;		// BIT CMP abs
+			case 0x0d: case 0x2d: use = load = A; length = 3; address = absolute; break;	// ORA AND abs
+			case 0xec: use = X; length = 3; address = absolute; word = !I; break;		// CPX abs
+			case 0xcc: use = Y; length = 3; address = absolute; word = !I; break;		// CPY abs
+			case 0xcf: use = A; length = 4; address = body[1] | (body[2] << 8) | (body[3] << 16); break;	// CMP long
+
+			case 0xa9: load = A; length = M ? 2 : 3; poll = false; break;				// LDA #
+			case 0xa2: load = X; length = I ? 2 : 3; poll = false; break;				// LDX #
+			case 0xa0: load = Y; length = I ? 2 : 3; poll = false; break;				// LDY #
+			case 0xc9: case 0x89: use = A; length = M ? 2 : 3; poll = false; break;		// CMP BIT #
+			case 0x09: case 0x29: use = load = A; length = M ? 2 : 3; poll = false; break;	// ORA AND #
+			case 0xe0: use = X; length = I ? 2 : 3; poll = false; break;				// CPX #
+			case 0xc0: use = Y; length = I ? 2 : 3; poll = false; break;				// CPY #
+			case 0xea: length = 1; poll = false; break;									// NOP
+
+			case 0xc2: case 0xe2:														// REP SEP
+				if (body[1] & IRQ)
+					return (IDLE_REJECTED);
+				if (body[1] & MemoryFlag)
+					M = Op == 0xe2;
+				if (body[1] & IndexFlag)
+					I = Op == 0xe2;
 				length = 2;
-				address = (Registers.D.W + body[1]) & 0xffff;
+				poll = false;
 				break;
 
-			case 0x2c: case 0xac: case 0xad: case 0xae:		// BIT LDY LDA LDX abs
-			case 0xcc: case 0xcd: case 0xec:				// CPY CMP CPX abs
-				length = 3;
-				address = ICPU.ShiftedDB | body[1] | (body[2] << 8);
-				break;
-
-			case 0xaf: case 0xcf:							// LDA CMP long
-				length = 4;
-				address = body[1] | (body[2] << 8) | (body[3] << 16);
-				break;
-
-			case 0x29: case 0x89: case 0xc9:				// AND BIT CMP #
-				length = CheckMemory() ? 2 : 3;
-				address = 0;
-				break;
-
-			case 0xc0: case 0xe0:							// CPY CPX #
-				length = CheckIndex() ? 2 : 3;
-				address = 0;
+			case 0x64: case 0x9c:														// STZ dp abs
+				address = Op == 0x64 ? direct : absolute;
+				if (!M || clears == 2)
+					return (IDLE_REJECTED);
+				if ((address & 0xfe0000) == 0x7e0000)
+					cleared[clears] = Memory.RAM + (address & 0x1ffff);
+				else
+				if (!(address & 0x400000) && (address & 0xffff) < 0x2000)
+					cleared[clears] = Memory.RAM + (address & 0xffff);
+				else
+					return (IDLE_REJECTED);
+				if (*cleared[clears++] != 0)
+					return (IDLE_REJECTED);
+				length = Op == 0x64 ? 2 : 3;
+				poll = false;
 				break;
 
 			default:
-				return;
+				return (IDLE_REJECTED);
 		}
 
-		if (!IdleAddress(address))
-			return;
+		// A register that changes has to be loaded before it is used
+		used |= use & ~loaded;
+		if (load & used)
+			return (IDLE_REJECTED);
+		// The address has to be the one of the next round
+		if (Op == 0xbd || Op == 0xb9)
+		{
+			if (loaded & use)
+				return (IDLE_REJECTED);
+			loop->Indexed = TRUE;
+		}
+		loaded |= load;
+
+		if (poll && !IdlePoll(loop, address & 0xffffff, word))
+			return (IDLE_REJECTED);
 
 		body += length;
-		left -= length;
 	}
 
-	if (left == 0)
-		S9xSkipToNextEvent();
+	if (body != end)
+		return (IDLE_REJECTED);
+
+	for (int i = 0; i < clears; i++)
+	{
+		for (int k = 0; k < loop->Polled; k++)
+			if (loop->Address[k] == cleared[i])
+				return (IDLE_REJECTED);
+		if (loop->Polled == IDLE_MAX_POLLED)
+			return (IDLE_REJECTED);
+		loop->Address[loop->Polled] = cleared[i];	// and it has to stay 0
+		loop->Value[loop->Polled++] = 0;
+	}
+
+	return (IDLE_POLL);
+}
+
+#ifndef S9X_NO_IDLE_SKIP
+// Whether the next event leaves the loop alone. It is processed at the end of the
+// round that reaches it, which makes no difference to anything else.
+static inline bool IdleEventHarmless (const struct SIdleLoop *loop)
+{
+	// Not close to the start of VBlank, which ends the frame
+	if (CPU.V_Counter == PPU.ScreenHeight)
+		return (false);
+
+	// $4210-$4212 change with these, and HDMA can take until the next line
+	const bool	hblank = CPU.WhichEvent == HC_HBLANK_START_EVENT || CPU.WhichEvent == HC_HDMA_START_EVENT;
+
+	if (loop->PollsHardware && (hblank || CPU.WhichEvent == HC_HCOUNTER_MAX_EVENT))
+		return (false);
+
+	// The SuperFX runs at the end of the line
+	return (!loop->PollsGSU || (CPU.Cycles + loop->Round < Timings.H_Max && !(hblank && PPU.HDMA)));
+}
+
+static inline bool IdleInterruptDue (void)
+{
+	return (CPU.NMIPending || Timings.IRQFlagChanging || (CPU.Flags & SCAN_KEYS_FLAG) ||
+			(!CheckFlag(IRQ) && (CPU.IRQLine | CPU.IRQExternal)));
+}
+
+static inline bool IdleUnchanged (const struct SIdleLoop *loop)
+{
+	for (int i = 0; i < loop->Polled; i++)
+		if (*loop->Address[i] != loop->Value[i])
+			return (false);
+	return (true);
+}
+
+// Skips rounds, the number of which is limited for loops that count
+static int32 IdleSkip (const struct SIdleLoop *loop, int32 limit)
+{
+	const int32		round = loop->Round;
+	// Saves a division for each event. Exact, as an event is never more than a line away.
+	const uint32	inverse = (1 << 22) / round + 1;
+	int32			skipped = 0;
+
+	while (skipped < limit && !IdleInterruptDue())
+	{
+		const int32	last = (CPU.NextEvent < Timings.NextIRQTimer ? CPU.NextEvent : Timings.NextIRQTimer) - 1;
+		int32		rounds = last - CPU.Cycles;
+
+		rounds = rounds >= round ? (int32) ((rounds * inverse) >> 22) : 0;
+		if (rounds > limit - skipped)
+			rounds = limit - skipped;
+		CPU.Cycles += rounds * round;
+		skipped += rounds;
+
+		// The next round reaches the event, or the IRQ timer. The event, or another
+		// one right after it, can take time as well: HDMA up to a line.
+		const int32	margin = CPU.WhichEvent == HC_RENDER_EVENT || CPU.WhichEvent == HC_WRAM_REFRESH_EVENT ?
+							 SNES_WRAM_REFRESH_CYCLES : SNES_CYCLES_PER_SCANLINE;
+
+		if (skipped == limit || CPU.Cycles + round + margin >= Timings.NextIRQTimer || !IdleEventHarmless(loop))
+			break;
+
+		CPU.Cycles += round;
+		skipped++;
+		while (CPU.Cycles >= CPU.NextEvent)
+			S9xDoHEventProcessing();
+
+		// With the SA-1, the other CPU has to keep up
+		if (Settings.SA1 || !IdleUnchanged(loop))
+			break;
+	}
+
+#ifdef __PSP__
+	g_prof_idle_cycles += skipped * round;
+#endif
+	return (skipped);
+}
+
+static void IdleCheck (uint16 target, int jumpLength) S9X_NOINLINE;
+
+static void IdleCheck (uint16 target, int jumpLength)
+{
+	const uint8			*end = CPU.PCBase + Registers.PCw;
+	struct SIdleLoop	*loop = &IdleLoops[(Registers.PCw ^ (Registers.PCw >> 3)) & (IDLE_LOOPS - 1)];
+
+	if (!CPU.PCBase)
+		return;
+
+	const uint32	flags = ICPU._Carry | (ICPU._Zero << 8) | (ICPU._Negative << 16) | (ICPU._Overflow << 24);
+	const uint8		*body = CPU.PCBase + target;
+	const uint16	P = Registers.P.W & (MemoryFlag | IndexFlag | Emulation);
+	const int32		speed = CPU.MemSpeed | (CPU.FastROMSpeed << 8);
+
+	if (loop->End == end && loop->Target == target && loop->P == P && loop->D == Registers.D.W && loop->DB == Registers.DB &&
+		(!loop->Indexed || (loop->X == Registers.X.W && loop->Y == Registers.Y.W)) &&
+		(loop->InROM || !memcmp(loop->Code, body, loop->Length)))
+	{
+		// Has nothing else happened since the last round?
+		const bool	undisturbed = loop->Event == CPU.WhichEvent && loop->V_Counter == CPU.V_Counter && loop->Frame == ICPU.Frame &&
+								  loop->Interrupts == S9xInterruptCount && loop->Speed == speed && CPU.Cycles > loop->Cycles;
+
+		if (loop->Speed != speed)
+			loop->Round = 0;
+
+		if (loop->Kind == IDLE_DELAY)
+		{
+			if (undisturbed && (loop->A - Registers.A.W) + (loop->X - Registers.X.W) + (loop->Y - Registers.Y.W) == 1)
+				loop->Round = CPU.Cycles - loop->Cycles;
+
+			if (loop->Round)
+			{
+				// The register is not 0 yet, and it has to get there in a real round.
+				// That also sets the flags.
+				pair	*r = *body == 0xca ? &Registers.X : *body == 0x88 ? &Registers.Y : &Registers.A;
+
+				if (*body == 0x3a ? CheckMemory() : CheckIndex())
+					r->B.l -= IdleSkip(loop, r->B.l - 1);
+				else
+					r->W -= IdleSkip(loop, r->W - 1);
+			}
+		}
+		else
+		{
+			bool	same = loop->A == Registers.A.W && loop->X == Registers.X.W && loop->Y == Registers.Y.W && loop->Flags == flags;
+
+			for (int i = 0; i < loop->Polled; i++)
+				if (*loop->Address[i] != loop->Value[i])
+				{
+					loop->Value[i] = *loop->Address[i];
+					same = false;
+				}
+
+			// The loop could have ended and been entered again since the last time.
+			// Its length is only known when two rounds took the same time.
+			const int32	elapsed = same && undisturbed ? CPU.Cycles - loop->Cycles : 0;
+
+			if (elapsed && elapsed == loop->LastRound)
+				loop->Round = elapsed;
+			loop->LastRound = elapsed;
+
+			// The hardware registers may have changed since the loop read them
+			if (same && loop->Round && (elapsed == loop->Round || !loop->PollsHardware))
+				IdleSkip(loop, 0x7fffffff);
+		}
+	}
+	else
+	{
+		loop->Target = target;
+		loop->Length = Registers.PCw - target - jumpLength;
+		loop->InROM = body >= Memory.ROM && body < Memory.ROM + CMemory::MAX_ROM_SIZE;
+		loop->P = P;
+		loop->D = Registers.D.W;
+		loop->DB = Registers.DB;
+		loop->Round = 0;
+		loop->LastRound = 0;
+		loop->Kind = IdleScan(loop, body);
+		loop->End = end;
+		if (loop->Kind == IDLE_REJECTED)
+		{
+			// Leave the place to others, and don't look at this loop again in this frame
+			loop->End = NULL;
+			IdleBusy[Registers.PCw & (IDLE_BUSY - 1)] = end;
+			return;
+		}
+		if (!loop->InROM)
+			memcpy(loop->Code, body, loop->Length);
+	}
+
+	loop->A = Registers.A.W;
+	loop->X = Registers.X.W;
+	loop->Y = Registers.Y.W;
+	loop->Flags = flags;
+	loop->Cycles = CPU.Cycles;
+	loop->V_Counter = CPU.V_Counter;
+	loop->Event = CPU.WhichEvent;
+	loop->Frame = ICPU.Frame;
+	loop->Interrupts = S9xInterruptCount;
+	loop->Speed = speed;
+}
+#endif
+
+// The jump has not been made yet: PCw is the address after it. Most loops that get
+// here do some work, so this has to be quick for them.
+void S9xCheckIdleLoop (uint16 target, int jumpLength)
+{
+#ifndef S9X_NO_IDLE_SKIP
+	if (IdleBusy[Registers.PCw & (IDLE_BUSY - 1)] != CPU.PCBase + Registers.PCw)
+		IdleCheck(target, jumpLength);
+#endif
 }
 
 uint32 S9xCatchUpEvents (uint32 value)
@@ -261,11 +600,21 @@ static void MainLoop (void)
 		}
 		if (CPU.WaitingForInterrupt)
 		{
-			int32	before = CPU.Cycles;
+			CPU.Cycles += ONE_CYCLE;
+		#ifndef S9X_NO_IDLE_SKIP
+			// The CPU waits in steps of ONE_CYCLE
+			if (CPU.Cycles < CPU.NextEvent && CPU.Cycles < Timings.NextIRQTimer &&
+				!CPU.NMIPending && !CPU.IRQLine && !CPU.IRQExternal && !Timings.IRQFlagChanging)
+			{
+				int32	left = (CPU.NextEvent < Timings.NextIRQTimer ? CPU.NextEvent : Timings.NextIRQTimer) - CPU.Cycles;
 
-			S9xSkipToNextEvent();
-			if (CPU.Cycles == before)
-				CPU.Cycles += ONE_CYCLE;
+				left = (left + ONE_CYCLE - 1) / ONE_CYCLE * ONE_CYCLE;
+			#ifdef __PSP__
+				g_prof_idle_cycles += left;
+			#endif
+				CPU.Cycles += left;
+			}
+		#endif
 			while (CPU.Cycles >= CPU.NextEvent)
 				S9xDoHEventProcessing();
 		}
@@ -318,6 +667,9 @@ void S9xMainLoop (void)
 		CPU.Flags &= ~SCAN_KEYS_FLAG;
 		S9xMovieUpdate();
 	}
+
+	// A state may have been loaded, or a cheat may have changed the code
+	S9xForgetIdleLoops();
 
 	if (Settings.SA1)
 	{
