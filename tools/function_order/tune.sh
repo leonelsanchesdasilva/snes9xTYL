@@ -42,10 +42,11 @@ jobs=${JOBS:-$(( ($(nproc) + 1) / 2 ))}
 mkdir -p "$B/runs"
 rm -f "$B"/runs/*
 
-# measured frames: name, first, last, seed of the input (0: none), and the search
+# measured frames: name, first, last, seed of the input (0: none, or minus the
+# only frame that presses Start), and the search
 # sees one in how many. It sees none of the last one, so that shows whether a
 # result also holds for other frames.
-windows="intro:340:400:0:20 early:500:600:1:30 late:800:900:1:30 demo:1900:1960:0:30 check:930:1010:2:0"
+windows="intro:340:400:0:20 title:860:900:-500:20 early:500:600:1:30 late:800:900:1:30 demo:1900:1960:0:30 check:930:1010:2:0"
 
 die() { echo "$1"; exit 1; }
 

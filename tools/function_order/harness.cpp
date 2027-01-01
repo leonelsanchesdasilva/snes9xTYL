@@ -168,9 +168,15 @@ static void initInput (void)
 }
 
 // Presses Start for 20 of every 160 frames, random buttons in the others. Without
-// a seed, it presses nothing, so that intros and demos run.
+// a seed, it presses nothing, so that intros and demos run. With a negative one,
+// it only presses Start once, at that frame, which shows title screens.
 static void updateInput (int frame, int seed, unsigned int &random)
 {
+	if (seed < 0)
+	{
+		S9xReportButton(BUTTON_START, frame >= -seed && frame < 10 - seed);
+		return;
+	}
 	if (!seed || frame % 20)
 		return;
 	random = random * 1103515245 + 12345;
