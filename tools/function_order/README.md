@@ -23,7 +23,8 @@ emulator again then. Differences below 1% are noise.
 
 **Give all games that matter in one run.** Functions that none of them use are
 left out, and the previous games are not remembered. The current order was made
-with Super Mario World, Yoshi's Island, Kirby Super Star and Super Mario RPG.
+with Super Mario World, Yoshi's Island, Kirby Super Star, Super Mario RPG and
+Chrono Trigger.
 
 | Option | |
 |---|---|
