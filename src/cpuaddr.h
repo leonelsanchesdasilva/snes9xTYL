@@ -38,6 +38,25 @@ static inline uint8 Immediate8 (AccessMode a)
 	return (val);
 }
 
+// The operand of an instruction that accesses nothing else. Its cycles have to be
+// added at the end of the instruction.
+static alwaysinline uint8 Operand8 (void)
+{
+	uint8	val = OpenBus = CPU.PCBase[Registers.PCw];
+	Registers.PCw++;
+
+	return (val);
+}
+
+static alwaysinline uint16 Operand16 (void)
+{
+	uint16	val = READ_WORD(CPU.PCBase + Registers.PCw);
+	OpenBus = (uint8) (val >> 8);
+	Registers.PCw += 2;
+
+	return (val);
+}
+
 static inline uint16 Immediate16Slow (AccessMode a)
 {
 	uint16	val = S9xGetWord(Registers.PBPC, WRAP_BANK);
@@ -516,5 +535,66 @@ static inline uint32 StackRelativeIndirectIndexed (AccessMode a)		// (d,S),Y
 
 	return (addr);
 }
+
+#ifndef SA1_OPCODES
+
+// The same modes without changing anything: the time after reading the operand goes
+// to cycles, and the size of the operand to length.
+
+static alwaysinline uint32 FastDirect (int32 &cycles, int &length)
+{
+	length = 1;
+	cycles = CPU.Cycles + CPU.MemSpeed;
+	if (Registers.DL != 0)
+		cycles += ONE_CYCLE;
+
+	return ((uint16) (CPU.PCBase[Registers.PCw] + Registers.D.W));
+}
+
+static alwaysinline uint32 FastAbsolute (int32 &cycles, int &length)
+{
+	length = 2;
+	cycles = CPU.Cycles + CPU.MemSpeedx2;
+
+	return (ICPU.ShiftedDB | READ_WORD(CPU.PCBase + Registers.PCw));
+}
+
+static alwaysinline uint32 FastAbsoluteLong (int32 &cycles, int &length)
+{
+	length = 3;
+	cycles = CPU.Cycles + CPU.MemSpeedx2 + CPU.MemSpeed;
+
+	return (READ_3WORD(CPU.PCBase + Registers.PCw));
+}
+
+// Where such an address is in plain memory, or NULL. The time of the access is
+// added to cycles.
+
+static alwaysinline uint8 * FastAbsoluteMemory (uint8 **map, uint32 addr, int size, int32 &cycles)
+{
+	uint8	*base = map[(addr & 0xffffff) >> MEMMAP_SHIFT];
+
+	if (!S9X_LIKELY(base >= (uint8 *) CMemory::MAP_LAST) || (size == 2 && (addr & 0xff) == 0xff))
+		return (NULL);
+
+	cycles += memory_speed(addr) * size;
+
+	return (base + (addr & 0xffff));
+}
+
+static alwaysinline uint8 * FastAbsoluteLongMemory (uint8 **map, uint32 addr, int size, int32 &cycles)
+{
+	return (FastAbsoluteMemory(map, addr, size, cycles));
+}
+
+static alwaysinline uint8 * FastDirectMemory (uint8 **map, uint32 addr, int size, int32 &cycles)
+{
+	cycles += SLOW_ONE_CYCLE * size;
+
+	// Bank 0 starts with the work RAM
+	return (S9X_LIKELY(addr + size <= 0x2000) ? Memory.RAM + addr : NULL);
+}
+
+#endif
 
 #endif

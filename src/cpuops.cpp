@@ -31,12 +31,14 @@
 
 static void Op69M1 (void)
 {
-	ADC(Immediate8(READ));
+	ADC(Operand8());
+	AddCycles(CPU.MemSpeed);
 }
 
 static void Op69M0 (void)
 {
-	ADC(Immediate16(READ));
+	ADC(Operand16());
+	AddCycles(CPU.MemSpeedx2);
 }
 
 static void Op69Slow (void)
@@ -47,8 +49,8 @@ static void Op69Slow (void)
 		ADC(Immediate16Slow(READ));
 }
 
-rOP8 (65M1,     Direct,                           WRAP_BANK, ADC)
-rOP16(65M0,     Direct,                           WRAP_BANK, ADC)
+rFAST8 (65M1,     Direct,                           WRAP_BANK, ADC)
+rFAST16(65M0,     Direct,                           WRAP_BANK, ADC)
 rOPM (65Slow,   DirectSlow,                       WRAP_BANK, ADC)
 
 rOP8 (75E1,     DirectIndexedXE1,                 WRAP_BANK, ADC)
@@ -81,8 +83,8 @@ rOP8 (77M1,     DirectIndirectIndexedLong,        WRAP_NONE, ADC)
 rOP16(77M0,     DirectIndirectIndexedLong,        WRAP_NONE, ADC)
 rOPM (77Slow,   DirectIndirectIndexedLongSlow,    WRAP_NONE, ADC)
 
-rOP8 (6DM1,     Absolute,                         WRAP_NONE, ADC)
-rOP16(6DM0,     Absolute,                         WRAP_NONE, ADC)
+rFAST8 (6DM1,     Absolute,                         WRAP_NONE, ADC)
+rFAST16(6DM0,     Absolute,                         WRAP_NONE, ADC)
 rOPM (6DSlow,   AbsoluteSlow,                     WRAP_NONE, ADC)
 
 rOP8 (7DM1X1,   AbsoluteIndexedXX1,               WRAP_NONE, ADC)
@@ -97,8 +99,8 @@ rOP8 (79M1X0,   AbsoluteIndexedYX0,               WRAP_NONE, ADC)
 rOP16(79M0X0,   AbsoluteIndexedYX0,               WRAP_NONE, ADC)
 rOPM (79Slow,   AbsoluteIndexedYSlow,             WRAP_NONE, ADC)
 
-rOP8 (6FM1,     AbsoluteLong,                     WRAP_NONE, ADC)
-rOP16(6FM0,     AbsoluteLong,                     WRAP_NONE, ADC)
+rFAST8 (6FM1,     AbsoluteLong,                     WRAP_NONE, ADC)
+rFAST16(6FM0,     AbsoluteLong,                     WRAP_NONE, ADC)
 rOPM (6FSlow,   AbsoluteLongSlow,                 WRAP_NONE, ADC)
 
 rOP8 (7FM1,     AbsoluteLongIndexedX,             WRAP_NONE, ADC)
@@ -117,14 +119,16 @@ rOPM (73Slow,   StackRelativeIndirectIndexedSlow, WRAP_NONE, ADC)
 
 static void Op29M1 (void)
 {
-	Registers.AL &= Immediate8(READ);
+	Registers.AL &= Operand8();
 	SetZN(Registers.AL);
+	AddCycles(CPU.MemSpeed);
 }
 
 static void Op29M0 (void)
 {
-	Registers.A.W &= Immediate16(READ);
+	Registers.A.W &= Operand16();
 	SetZN(Registers.A.W);
+	AddCycles(CPU.MemSpeedx2);
 }
 
 static void Op29Slow (void)
@@ -141,8 +145,8 @@ static void Op29Slow (void)
 	}
 }
 
-rOP8 (25M1,     Direct,                           WRAP_BANK, AND)
-rOP16(25M0,     Direct,                           WRAP_BANK, AND)
+rFAST8 (25M1,     Direct,                           WRAP_BANK, AND)
+rFAST16(25M0,     Direct,                           WRAP_BANK, AND)
 rOPM (25Slow,   DirectSlow,                       WRAP_BANK, AND)
 
 rOP8 (35E1,     DirectIndexedXE1,                 WRAP_BANK, AND)
@@ -175,8 +179,8 @@ rOP8 (37M1,     DirectIndirectIndexedLong,        WRAP_NONE, AND)
 rOP16(37M0,     DirectIndirectIndexedLong,        WRAP_NONE, AND)
 rOPM (37Slow,   DirectIndirectIndexedLongSlow,    WRAP_NONE, AND)
 
-rOP8 (2DM1,     Absolute,                         WRAP_NONE, AND)
-rOP16(2DM0,     Absolute,                         WRAP_NONE, AND)
+rFAST8 (2DM1,     Absolute,                         WRAP_NONE, AND)
+rFAST16(2DM0,     Absolute,                         WRAP_NONE, AND)
 rOPM (2DSlow,   AbsoluteSlow,                     WRAP_NONE, AND)
 
 rOP8 (3DM1X1,   AbsoluteIndexedXX1,               WRAP_NONE, AND)
@@ -191,8 +195,8 @@ rOP8 (39M1X0,   AbsoluteIndexedYX0,               WRAP_NONE, AND)
 rOP16(39M0X0,   AbsoluteIndexedYX0,               WRAP_NONE, AND)
 rOPM (39Slow,   AbsoluteIndexedYSlow,             WRAP_NONE, AND)
 
-rOP8 (2FM1,     AbsoluteLong,                     WRAP_NONE, AND)
-rOP16(2FM0,     AbsoluteLong,                     WRAP_NONE, AND)
+rFAST8 (2FM1,     AbsoluteLong,                     WRAP_NONE, AND)
+rFAST16(2FM0,     AbsoluteLong,                     WRAP_NONE, AND)
 rOPM (2FSlow,   AbsoluteLongSlow,                 WRAP_NONE, AND)
 
 rOP8 (3FM1,     AbsoluteLongIndexedX,             WRAP_NONE, AND)
@@ -266,12 +270,14 @@ mOPM (1ESlow,   AbsoluteIndexedXSlow,             WRAP_NONE, ASL)
 
 static void Op89M1 (void)
 {
-	ICPU._Zero = Registers.AL & Immediate8(READ);
+	ICPU._Zero = Registers.AL & Operand8();
+	AddCycles(CPU.MemSpeed);
 }
 
 static void Op89M0 (void)
 {
-	ICPU._Zero = (Registers.A.W & Immediate16(READ)) != 0;
+	ICPU._Zero = (Registers.A.W & Operand16()) != 0;
+	AddCycles(CPU.MemSpeedx2);
 }
 
 static void Op89Slow (void)
@@ -282,8 +288,8 @@ static void Op89Slow (void)
 		ICPU._Zero = (Registers.A.W & Immediate16Slow(READ)) != 0;
 }
 
-rOP8 (24M1,     Direct,                           WRAP_BANK, BIT)
-rOP16(24M0,     Direct,                           WRAP_BANK, BIT)
+rFAST8 (24M1,     Direct,                           WRAP_BANK, BIT)
+rFAST16(24M0,     Direct,                           WRAP_BANK, BIT)
 rOPM (24Slow,   DirectSlow,                       WRAP_BANK, BIT)
 
 rOP8 (34E1,     DirectIndexedXE1,                 WRAP_BANK, BIT)
@@ -291,8 +297,8 @@ rOP8 (34E0M1,   DirectIndexedXE0,                 WRAP_BANK, BIT)
 rOP16(34E0M0,   DirectIndexedXE0,                 WRAP_BANK, BIT)
 rOPM (34Slow,   DirectIndexedXSlow,               WRAP_BANK, BIT)
 
-rOP8 (2CM1,     Absolute,                         WRAP_NONE, BIT)
-rOP16(2CM0,     Absolute,                         WRAP_NONE, BIT)
+rFAST8 (2CM1,     Absolute,                         WRAP_NONE, BIT)
+rFAST16(2CM0,     Absolute,                         WRAP_NONE, BIT)
 rOPM (2CSlow,   AbsoluteSlow,                     WRAP_NONE, BIT)
 
 rOP8 (3CM1X1,   AbsoluteIndexedXX1,               WRAP_NONE, BIT)
@@ -305,16 +311,18 @@ rOPM (3CSlow,   AbsoluteIndexedXSlow,             WRAP_NONE, BIT)
 
 static void OpC9M1 (void)
 {
-	int16	Int16 = (int16) Registers.AL - (int16) Immediate8(READ);
+	int16	Int16 = (int16) Registers.AL - (int16) Operand8();
 	ICPU._Carry = Int16 >= 0;
 	SetZN((uint8) Int16);
+	AddCycles(CPU.MemSpeed);
 }
 
 static void OpC9M0 (void)
 {
-	int32	Int32 = (int32) Registers.A.W - (int32) Immediate16(READ);
+	int32	Int32 = (int32) Registers.A.W - (int32) Operand16();
 	ICPU._Carry = Int32 >= 0;
 	SetZN((uint16) Int32);
+	AddCycles(CPU.MemSpeedx2);
 }
 
 static void OpC9Slow (void)
@@ -333,8 +341,8 @@ static void OpC9Slow (void)
 	}
 }
 
-rOP8 (C5M1,     Direct,                           WRAP_BANK, CMP)
-rOP16(C5M0,     Direct,                           WRAP_BANK, CMP)
+rFAST8 (C5M1,     Direct,                           WRAP_BANK, CMP)
+rFAST16(C5M0,     Direct,                           WRAP_BANK, CMP)
 rOPM (C5Slow,   DirectSlow,                       WRAP_BANK, CMP)
 
 rOP8 (D5E1,     DirectIndexedXE1,                 WRAP_BANK, CMP)
@@ -367,8 +375,8 @@ rOP8 (D7M1,     DirectIndirectIndexedLong,        WRAP_NONE, CMP)
 rOP16(D7M0,     DirectIndirectIndexedLong,        WRAP_NONE, CMP)
 rOPM (D7Slow,   DirectIndirectIndexedLongSlow,    WRAP_NONE, CMP)
 
-rOP8 (CDM1,     Absolute,                         WRAP_NONE, CMP)
-rOP16(CDM0,     Absolute,                         WRAP_NONE, CMP)
+rFAST8 (CDM1,     Absolute,                         WRAP_NONE, CMP)
+rFAST16(CDM0,     Absolute,                         WRAP_NONE, CMP)
 rOPM (CDSlow,   AbsoluteSlow,                     WRAP_NONE, CMP)
 
 rOP8 (DDM1X1,   AbsoluteIndexedXX1,               WRAP_NONE, CMP)
@@ -383,8 +391,8 @@ rOP8 (D9M1X0,   AbsoluteIndexedYX0,               WRAP_NONE, CMP)
 rOP16(D9M0X0,   AbsoluteIndexedYX0,               WRAP_NONE, CMP)
 rOPM (D9Slow,   AbsoluteIndexedYSlow,             WRAP_NONE, CMP)
 
-rOP8 (CFM1,     AbsoluteLong,                     WRAP_NONE, CMP)
-rOP16(CFM0,     AbsoluteLong,                     WRAP_NONE, CMP)
+rFAST8 (CFM1,     AbsoluteLong,                     WRAP_NONE, CMP)
+rFAST16(CFM0,     AbsoluteLong,                     WRAP_NONE, CMP)
 rOPM (CFSlow,   AbsoluteLongSlow,                 WRAP_NONE, CMP)
 
 rOP8 (DFM1,     AbsoluteLongIndexedX,             WRAP_NONE, CMP)
@@ -403,16 +411,18 @@ rOPM (D3Slow,   StackRelativeIndirectIndexedSlow, WRAP_NONE, CMP)
 
 static void OpE0X1 (void)
 {
-	int16	Int16 = (int16) Registers.XL - (int16) Immediate8(READ);
+	int16	Int16 = (int16) Registers.XL - (int16) Operand8();
 	ICPU._Carry = Int16 >= 0;
 	SetZN((uint8) Int16);
+	AddCycles(CPU.MemSpeed);
 }
 
 static void OpE0X0 (void)
 {
-	int32	Int32 = (int32) Registers.X.W - (int32) Immediate16(READ);
+	int32	Int32 = (int32) Registers.X.W - (int32) Operand16();
 	ICPU._Carry = Int32 >= 0;
 	SetZN((uint16) Int32);
+	AddCycles(CPU.MemSpeedx2);
 }
 
 static void OpE0Slow (void)
@@ -431,28 +441,30 @@ static void OpE0Slow (void)
 	}
 }
 
-rOP8 (E4X1,     Direct,                           WRAP_BANK, CPX)
-rOP16(E4X0,     Direct,                           WRAP_BANK, CPX)
+rFAST8 (E4X1,     Direct,                           WRAP_BANK, CPX)
+rFAST16(E4X0,     Direct,                           WRAP_BANK, CPX)
 rOPX (E4Slow,   DirectSlow,                       WRAP_BANK, CPX)
 
-rOP8 (ECX1,     Absolute,                         WRAP_NONE, CPX)
-rOP16(ECX0,     Absolute,                         WRAP_NONE, CPX)
+rFAST8 (ECX1,     Absolute,                         WRAP_NONE, CPX)
+rFAST16(ECX0,     Absolute,                         WRAP_NONE, CPX)
 rOPX (ECSlow,   AbsoluteSlow,                     WRAP_NONE, CPX)
 
 /* CPY ********************************************************************* */
 
 static void OpC0X1 (void)
 {
-	int16	Int16 = (int16) Registers.YL - (int16) Immediate8(READ);
+	int16	Int16 = (int16) Registers.YL - (int16) Operand8();
 	ICPU._Carry = Int16 >= 0;
 	SetZN((uint8) Int16);
+	AddCycles(CPU.MemSpeed);
 }
 
 static void OpC0X0 (void)
 {
-	int32	Int32 = (int32) Registers.Y.W - (int32) Immediate16(READ);
+	int32	Int32 = (int32) Registers.Y.W - (int32) Operand16();
 	ICPU._Carry = Int32 >= 0;
 	SetZN((uint16) Int32);
+	AddCycles(CPU.MemSpeedx2);
 }
 
 static void OpC0Slow (void)
@@ -471,12 +483,12 @@ static void OpC0Slow (void)
 	}
 }
 
-rOP8 (C4X1,     Direct,                           WRAP_BANK, CPY)
-rOP16(C4X0,     Direct,                           WRAP_BANK, CPY)
+rFAST8 (C4X1,     Direct,                           WRAP_BANK, CPY)
+rFAST16(C4X0,     Direct,                           WRAP_BANK, CPY)
 rOPX (C4Slow,   DirectSlow,                       WRAP_BANK, CPY)
 
-rOP8 (CCX1,     Absolute,                         WRAP_NONE, CPY)
-rOP16(CCX0,     Absolute,                         WRAP_NONE, CPY)
+rFAST8 (CCX1,     Absolute,                         WRAP_NONE, CPY)
+rFAST16(CCX0,     Absolute,                         WRAP_NONE, CPY)
 rOPX (CCSlow,   AbsoluteSlow,                     WRAP_NONE, CPY)
 
 /* DEC ********************************************************************* */
@@ -534,14 +546,16 @@ mOPM (DESlow,   AbsoluteIndexedXSlow,             WRAP_NONE, DEC)
 
 static void Op49M1 (void)
 {
-	Registers.AL ^= Immediate8(READ);
+	Registers.AL ^= Operand8();
 	SetZN(Registers.AL);
+	AddCycles(CPU.MemSpeed);
 }
 
 static void Op49M0 (void)
 {
-	Registers.A.W ^= Immediate16(READ);
+	Registers.A.W ^= Operand16();
 	SetZN(Registers.A.W);
+	AddCycles(CPU.MemSpeedx2);
 }
 
 static void Op49Slow (void)
@@ -558,8 +572,8 @@ static void Op49Slow (void)
 	}
 }
 
-rOP8 (45M1,     Direct,                           WRAP_BANK, EOR)
-rOP16(45M0,     Direct,                           WRAP_BANK, EOR)
+rFAST8 (45M1,     Direct,                           WRAP_BANK, EOR)
+rFAST16(45M0,     Direct,                           WRAP_BANK, EOR)
 rOPM (45Slow,   DirectSlow,                       WRAP_BANK, EOR)
 
 rOP8 (55E1,     DirectIndexedXE1,                 WRAP_BANK, EOR)
@@ -592,8 +606,8 @@ rOP8 (57M1,     DirectIndirectIndexedLong,        WRAP_NONE, EOR)
 rOP16(57M0,     DirectIndirectIndexedLong,        WRAP_NONE, EOR)
 rOPM (57Slow,   DirectIndirectIndexedLongSlow,    WRAP_NONE, EOR)
 
-rOP8 (4DM1,     Absolute,                         WRAP_NONE, EOR)
-rOP16(4DM0,     Absolute,                         WRAP_NONE, EOR)
+rFAST8 (4DM1,     Absolute,                         WRAP_NONE, EOR)
+rFAST16(4DM0,     Absolute,                         WRAP_NONE, EOR)
 rOPM (4DSlow,   AbsoluteSlow,                     WRAP_NONE, EOR)
 
 rOP8 (5DM1X1,   AbsoluteIndexedXX1,               WRAP_NONE, EOR)
@@ -608,8 +622,8 @@ rOP8 (59M1X0,   AbsoluteIndexedYX0,               WRAP_NONE, EOR)
 rOP16(59M0X0,   AbsoluteIndexedYX0,               WRAP_NONE, EOR)
 rOPM (59Slow,   AbsoluteIndexedYSlow,             WRAP_NONE, EOR)
 
-rOP8 (4FM1,     AbsoluteLong,                     WRAP_NONE, EOR)
-rOP16(4FM0,     AbsoluteLong,                     WRAP_NONE, EOR)
+rFAST8 (4FM1,     AbsoluteLong,                     WRAP_NONE, EOR)
+rFAST16(4FM0,     AbsoluteLong,                     WRAP_NONE, EOR)
 rOPM (4FSlow,   AbsoluteLongSlow,                 WRAP_NONE, EOR)
 
 rOP8 (5FM1,     AbsoluteLongIndexedX,             WRAP_NONE, EOR)
@@ -679,14 +693,16 @@ mOPM (FESlow,   AbsoluteIndexedXSlow,             WRAP_NONE, INC)
 
 static void OpA9M1 (void)
 {
-	Registers.AL = Immediate8(READ);
+	Registers.AL = Operand8();
 	SetZN(Registers.AL);
+	AddCycles(CPU.MemSpeed);
 }
 
 static void OpA9M0 (void)
 {
-	Registers.A.W = Immediate16(READ);
+	Registers.A.W = Operand16();
 	SetZN(Registers.A.W);
+	AddCycles(CPU.MemSpeedx2);
 }
 
 static void OpA9Slow (void)
@@ -703,8 +719,8 @@ static void OpA9Slow (void)
 	}
 }
 
-rOP8 (A5M1,     Direct,                           WRAP_BANK, LDA)
-rOP16(A5M0,     Direct,                           WRAP_BANK, LDA)
+rFAST8 (A5M1,     Direct,                           WRAP_BANK, LDA)
+rFAST16(A5M0,     Direct,                           WRAP_BANK, LDA)
 rOPM (A5Slow,   DirectSlow,                       WRAP_BANK, LDA)
 
 rOP8 (B5E1,     DirectIndexedXE1,                 WRAP_BANK, LDA)
@@ -737,8 +753,8 @@ rOP8 (B7M1,     DirectIndirectIndexedLong,        WRAP_NONE, LDA)
 rOP16(B7M0,     DirectIndirectIndexedLong,        WRAP_NONE, LDA)
 rOPM (B7Slow,   DirectIndirectIndexedLongSlow,    WRAP_NONE, LDA)
 
-rOP8 (ADM1,     Absolute,                         WRAP_NONE, LDA)
-rOP16(ADM0,     Absolute,                         WRAP_NONE, LDA)
+rFAST8 (ADM1,     Absolute,                         WRAP_NONE, LDA)
+rFAST16(ADM0,     Absolute,                         WRAP_NONE, LDA)
 rOPM (ADSlow,   AbsoluteSlow,                     WRAP_NONE, LDA)
 
 rOP8 (BDM1X1,   AbsoluteIndexedXX1,               WRAP_NONE, LDA)
@@ -753,8 +769,8 @@ rOP8 (B9M1X0,   AbsoluteIndexedYX0,               WRAP_NONE, LDA)
 rOP16(B9M0X0,   AbsoluteIndexedYX0,               WRAP_NONE, LDA)
 rOPM (B9Slow,   AbsoluteIndexedYSlow,             WRAP_NONE, LDA)
 
-rOP8 (AFM1,     AbsoluteLong,                     WRAP_NONE, LDA)
-rOP16(AFM0,     AbsoluteLong,                     WRAP_NONE, LDA)
+rFAST8 (AFM1,     AbsoluteLong,                     WRAP_NONE, LDA)
+rFAST16(AFM0,     AbsoluteLong,                     WRAP_NONE, LDA)
 rOPM (AFSlow,   AbsoluteLongSlow,                 WRAP_NONE, LDA)
 
 rOP8 (BFM1,     AbsoluteLongIndexedX,             WRAP_NONE, LDA)
@@ -773,14 +789,16 @@ rOPM (B3Slow,   StackRelativeIndirectIndexedSlow, WRAP_NONE, LDA)
 
 static void OpA2X1 (void)
 {
-	Registers.XL = Immediate8(READ);
+	Registers.XL = Operand8();
 	SetZN(Registers.XL);
+	AddCycles(CPU.MemSpeed);
 }
 
 static void OpA2X0 (void)
 {
-	Registers.X.W = Immediate16(READ);
+	Registers.X.W = Operand16();
 	SetZN(Registers.X.W);
+	AddCycles(CPU.MemSpeedx2);
 }
 
 static void OpA2Slow (void)
@@ -797,8 +815,8 @@ static void OpA2Slow (void)
 	}
 }
 
-rOP8 (A6X1,     Direct,                           WRAP_BANK, LDX)
-rOP16(A6X0,     Direct,                           WRAP_BANK, LDX)
+rFAST8 (A6X1,     Direct,                           WRAP_BANK, LDX)
+rFAST16(A6X0,     Direct,                           WRAP_BANK, LDX)
 rOPX (A6Slow,   DirectSlow,                       WRAP_BANK, LDX)
 
 rOP8 (B6E1,     DirectIndexedYE1,                 WRAP_BANK, LDX)
@@ -806,8 +824,8 @@ rOP8 (B6E0X1,   DirectIndexedYE0,                 WRAP_BANK, LDX)
 rOP16(B6E0X0,   DirectIndexedYE0,                 WRAP_BANK, LDX)
 rOPX (B6Slow,   DirectIndexedYSlow,               WRAP_BANK, LDX)
 
-rOP8 (AEX1,     Absolute,                         WRAP_BANK, LDX)
-rOP16(AEX0,     Absolute,                         WRAP_BANK, LDX)
+rFAST8 (AEX1,     Absolute,                         WRAP_BANK, LDX)
+rFAST16(AEX0,     Absolute,                         WRAP_BANK, LDX)
 rOPX (AESlow,   AbsoluteSlow,                     WRAP_BANK, LDX)
 
 rOP8 (BEX1,     AbsoluteIndexedYX1,               WRAP_BANK, LDX)
@@ -818,14 +836,16 @@ rOPX (BESlow,   AbsoluteIndexedYSlow,             WRAP_BANK, LDX)
 
 static void OpA0X1 (void)
 {
-	Registers.YL = Immediate8(READ);
+	Registers.YL = Operand8();
 	SetZN(Registers.YL);
+	AddCycles(CPU.MemSpeed);
 }
 
 static void OpA0X0 (void)
 {
-	Registers.Y.W = Immediate16(READ);
+	Registers.Y.W = Operand16();
 	SetZN(Registers.Y.W);
+	AddCycles(CPU.MemSpeedx2);
 }
 
 static void OpA0Slow (void)
@@ -842,8 +862,8 @@ static void OpA0Slow (void)
 	}
 }
 
-rOP8 (A4X1,     Direct,                           WRAP_BANK, LDY)
-rOP16(A4X0,     Direct,                           WRAP_BANK, LDY)
+rFAST8 (A4X1,     Direct,                           WRAP_BANK, LDY)
+rFAST16(A4X0,     Direct,                           WRAP_BANK, LDY)
 rOPX (A4Slow,   DirectSlow,                       WRAP_BANK, LDY)
 
 rOP8 (B4E1,     DirectIndexedXE1,                 WRAP_BANK, LDY)
@@ -851,8 +871,8 @@ rOP8 (B4E0X1,   DirectIndexedXE0,                 WRAP_BANK, LDY)
 rOP16(B4E0X0,   DirectIndexedXE0,                 WRAP_BANK, LDY)
 rOPX (B4Slow,   DirectIndexedXSlow,               WRAP_BANK, LDY)
 
-rOP8 (ACX1,     Absolute,                         WRAP_BANK, LDY)
-rOP16(ACX0,     Absolute,                         WRAP_BANK, LDY)
+rFAST8 (ACX1,     Absolute,                         WRAP_BANK, LDY)
+rFAST16(ACX0,     Absolute,                         WRAP_BANK, LDY)
 rOPX (ACSlow,   AbsoluteSlow,                     WRAP_BANK, LDY)
 
 rOP8 (BCX1,     AbsoluteIndexedXX1,               WRAP_BANK, LDY)
@@ -918,14 +938,16 @@ mOPM (5ESlow,   AbsoluteIndexedXSlow,             WRAP_NONE, LSR)
 
 static void Op09M1 (void)
 {
-	Registers.AL |= Immediate8(READ);
+	Registers.AL |= Operand8();
 	SetZN(Registers.AL);
+	AddCycles(CPU.MemSpeed);
 }
 
 static void Op09M0 (void)
 {
-	Registers.A.W |= Immediate16(READ);
+	Registers.A.W |= Operand16();
 	SetZN(Registers.A.W);
+	AddCycles(CPU.MemSpeedx2);
 }
 
 static void Op09Slow (void)
@@ -942,8 +964,8 @@ static void Op09Slow (void)
 	}
 }
 
-rOP8 (05M1,     Direct,                           WRAP_BANK, ORA)
-rOP16(05M0,     Direct,                           WRAP_BANK, ORA)
+rFAST8 (05M1,     Direct,                           WRAP_BANK, ORA)
+rFAST16(05M0,     Direct,                           WRAP_BANK, ORA)
 rOPM (05Slow,   DirectSlow,                       WRAP_BANK, ORA)
 
 rOP8 (15E1,     DirectIndexedXE1,                 WRAP_BANK, ORA)
@@ -976,8 +998,8 @@ rOP8 (17M1,     DirectIndirectIndexedLong,        WRAP_NONE, ORA)
 rOP16(17M0,     DirectIndirectIndexedLong,        WRAP_NONE, ORA)
 rOPM (17Slow,   DirectIndirectIndexedLongSlow,    WRAP_NONE, ORA)
 
-rOP8 (0DM1,     Absolute,                         WRAP_NONE, ORA)
-rOP16(0DM0,     Absolute,                         WRAP_NONE, ORA)
+rFAST8 (0DM1,     Absolute,                         WRAP_NONE, ORA)
+rFAST16(0DM0,     Absolute,                         WRAP_NONE, ORA)
 rOPM (0DSlow,   AbsoluteSlow,                     WRAP_NONE, ORA)
 
 rOP8 (1DM1X1,   AbsoluteIndexedXX1,               WRAP_NONE, ORA)
@@ -992,8 +1014,8 @@ rOP8 (19M1X0,   AbsoluteIndexedYX0,               WRAP_NONE, ORA)
 rOP16(19M0X0,   AbsoluteIndexedYX0,               WRAP_NONE, ORA)
 rOPM (19Slow,   AbsoluteIndexedYSlow,             WRAP_NONE, ORA)
 
-rOP8 (0FM1,     AbsoluteLong,                     WRAP_NONE, ORA)
-rOP16(0FM0,     AbsoluteLong,                     WRAP_NONE, ORA)
+rFAST8 (0FM1,     AbsoluteLong,                     WRAP_NONE, ORA)
+rFAST16(0FM0,     AbsoluteLong,                     WRAP_NONE, ORA)
 rOPM (0FSlow,   AbsoluteLongSlow,                 WRAP_NONE, ORA)
 
 rOP8 (1FM1,     AbsoluteLongIndexedX,             WRAP_NONE, ORA)
@@ -1134,12 +1156,14 @@ mOPM (7ESlow,   AbsoluteIndexedXSlow,             WRAP_NONE, ROR)
 
 static void OpE9M1 (void)
 {
-	SBC(Immediate8(READ));
+	SBC(Operand8());
+	AddCycles(CPU.MemSpeed);
 }
 
 static void OpE9M0 (void)
 {
-	SBC(Immediate16(READ));
+	SBC(Operand16());
+	AddCycles(CPU.MemSpeedx2);
 }
 
 static void OpE9Slow (void)
@@ -1150,8 +1174,8 @@ static void OpE9Slow (void)
 		SBC(Immediate16Slow(READ));
 }
 
-rOP8 (E5M1,     Direct,                           WRAP_BANK, SBC)
-rOP16(E5M0,     Direct,                           WRAP_BANK, SBC)
+rFAST8 (E5M1,     Direct,                           WRAP_BANK, SBC)
+rFAST16(E5M0,     Direct,                           WRAP_BANK, SBC)
 rOPM (E5Slow,   DirectSlow,                       WRAP_BANK, SBC)
 
 rOP8 (F5E1,     DirectIndexedXE1,                 WRAP_BANK, SBC)
@@ -1184,8 +1208,8 @@ rOP8 (F7M1,     DirectIndirectIndexedLong,        WRAP_NONE, SBC)
 rOP16(F7M0,     DirectIndirectIndexedLong,        WRAP_NONE, SBC)
 rOPM (F7Slow,   DirectIndirectIndexedLongSlow,    WRAP_NONE, SBC)
 
-rOP8 (EDM1,     Absolute,                         WRAP_NONE, SBC)
-rOP16(EDM0,     Absolute,                         WRAP_NONE, SBC)
+rFAST8 (EDM1,     Absolute,                         WRAP_NONE, SBC)
+rFAST16(EDM0,     Absolute,                         WRAP_NONE, SBC)
 rOPM (EDSlow,   AbsoluteSlow,                     WRAP_NONE, SBC)
 
 rOP8 (FDM1X1,   AbsoluteIndexedXX1,               WRAP_NONE, SBC)
@@ -1200,8 +1224,8 @@ rOP8 (F9M1X0,   AbsoluteIndexedYX0,               WRAP_NONE, SBC)
 rOP16(F9M0X0,   AbsoluteIndexedYX0,               WRAP_NONE, SBC)
 rOPM (F9Slow,   AbsoluteIndexedYSlow,             WRAP_NONE, SBC)
 
-rOP8 (EFM1,     AbsoluteLong,                     WRAP_NONE, SBC)
-rOP16(EFM0,     AbsoluteLong,                     WRAP_NONE, SBC)
+rFAST8 (EFM1,     AbsoluteLong,                     WRAP_NONE, SBC)
+rFAST16(EFM0,     AbsoluteLong,                     WRAP_NONE, SBC)
 rOPM (EFSlow,   AbsoluteLongSlow,                 WRAP_NONE, SBC)
 
 rOP8 (FFM1,     AbsoluteLongIndexedX,             WRAP_NONE, SBC)
@@ -1218,8 +1242,8 @@ rOPM (F3Slow,   StackRelativeIndirectIndexedSlow, WRAP_NONE, SBC)
 
 /* STA ********************************************************************* */
 
-wOP8 (85M1,     Direct,                           WRAP_BANK, STA)
-wOP16(85M0,     Direct,                           WRAP_BANK, STA)
+wFAST8 (85M1,     Direct,                           WRAP_BANK, STA)
+wFAST16(85M0,     Direct,                           WRAP_BANK, STA)
 wOPM (85Slow,   DirectSlow,                       WRAP_BANK, STA)
 
 wOP8 (95E1,     DirectIndexedXE1,                 WRAP_BANK, STA)
@@ -1252,8 +1276,8 @@ wOP8 (97M1,     DirectIndirectIndexedLong,        WRAP_NONE, STA)
 wOP16(97M0,     DirectIndirectIndexedLong,        WRAP_NONE, STA)
 wOPM (97Slow,   DirectIndirectIndexedLongSlow,    WRAP_NONE, STA)
 
-wOP8 (8DM1,     Absolute,                         WRAP_NONE, STA)
-wOP16(8DM0,     Absolute,                         WRAP_NONE, STA)
+wFAST8 (8DM1,     Absolute,                         WRAP_NONE, STA)
+wFAST16(8DM0,     Absolute,                         WRAP_NONE, STA)
 wOPM (8DSlow,   AbsoluteSlow,                     WRAP_NONE, STA)
 
 wOP8 (9DM1X1,   AbsoluteIndexedXX1,               WRAP_NONE, STA)
@@ -1268,8 +1292,8 @@ wOP8 (99M1X0,   AbsoluteIndexedYX0,               WRAP_NONE, STA)
 wOP16(99M0X0,   AbsoluteIndexedYX0,               WRAP_NONE, STA)
 wOPM (99Slow,   AbsoluteIndexedYSlow,             WRAP_NONE, STA)
 
-wOP8 (8FM1,     AbsoluteLong,                     WRAP_NONE, STA)
-wOP16(8FM0,     AbsoluteLong,                     WRAP_NONE, STA)
+wFAST8 (8FM1,     AbsoluteLong,                     WRAP_NONE, STA)
+wFAST16(8FM0,     AbsoluteLong,                     WRAP_NONE, STA)
 wOPM (8FSlow,   AbsoluteLongSlow,                 WRAP_NONE, STA)
 
 wOP8 (9FM1,     AbsoluteLongIndexedX,             WRAP_NONE, STA)
@@ -1286,8 +1310,8 @@ wOPM (93Slow,   StackRelativeIndirectIndexedSlow, WRAP_NONE, STA)
 
 /* STX ********************************************************************* */
 
-wOP8 (86X1,     Direct,                           WRAP_BANK, STX)
-wOP16(86X0,     Direct,                           WRAP_BANK, STX)
+wFAST8 (86X1,     Direct,                           WRAP_BANK, STX)
+wFAST16(86X0,     Direct,                           WRAP_BANK, STX)
 wOPX (86Slow,   DirectSlow,                       WRAP_BANK, STX)
 
 wOP8 (96E1,     DirectIndexedYE1,                 WRAP_BANK, STX)
@@ -1295,14 +1319,14 @@ wOP8 (96E0X1,   DirectIndexedYE0,                 WRAP_BANK, STX)
 wOP16(96E0X0,   DirectIndexedYE0,                 WRAP_BANK, STX)
 wOPX (96Slow,   DirectIndexedYSlow,               WRAP_BANK, STX)
 
-wOP8 (8EX1,     Absolute,                         WRAP_BANK, STX)
-wOP16(8EX0,     Absolute,                         WRAP_BANK, STX)
+wFAST8 (8EX1,     Absolute,                         WRAP_BANK, STX)
+wFAST16(8EX0,     Absolute,                         WRAP_BANK, STX)
 wOPX (8ESlow,   AbsoluteSlow,                     WRAP_BANK, STX)
 
 /* STY ********************************************************************* */
 
-wOP8 (84X1,     Direct,                           WRAP_BANK, STY)
-wOP16(84X0,     Direct,                           WRAP_BANK, STY)
+wFAST8 (84X1,     Direct,                           WRAP_BANK, STY)
+wFAST16(84X0,     Direct,                           WRAP_BANK, STY)
 wOPX (84Slow,   DirectSlow,                       WRAP_BANK, STY)
 
 wOP8 (94E1,     DirectIndexedXE1,                 WRAP_BANK, STY)
@@ -1310,14 +1334,14 @@ wOP8 (94E0X1,   DirectIndexedXE0,                 WRAP_BANK, STY)
 wOP16(94E0X0,   DirectIndexedXE0,                 WRAP_BANK, STY)
 wOPX (94Slow,   DirectIndexedXSlow,               WRAP_BANK, STY)
 
-wOP8 (8CX1,     Absolute,                         WRAP_BANK, STY)
-wOP16(8CX0,     Absolute,                         WRAP_BANK, STY)
+wFAST8 (8CX1,     Absolute,                         WRAP_BANK, STY)
+wFAST16(8CX0,     Absolute,                         WRAP_BANK, STY)
 wOPX (8CSlow,   AbsoluteSlow,                     WRAP_BANK, STY)
 
 /* STZ ********************************************************************* */
 
-wOP8 (64M1,     Direct,                           WRAP_BANK, STZ)
-wOP16(64M0,     Direct,                           WRAP_BANK, STZ)
+wFAST8 (64M1,     Direct,                           WRAP_BANK, STZ)
+wFAST16(64M0,     Direct,                           WRAP_BANK, STZ)
 wOPM (64Slow,   DirectSlow,                       WRAP_BANK, STZ)
 
 wOP8 (74E1,     DirectIndexedXE1,                 WRAP_BANK, STZ)
@@ -1325,8 +1349,8 @@ wOP8 (74E0M1,   DirectIndexedXE0,                 WRAP_BANK, STZ)
 wOP16(74E0M0,   DirectIndexedXE0,                 WRAP_BANK, STZ)
 wOPM (74Slow,   DirectIndexedXSlow,               WRAP_BANK, STZ)
 
-wOP8 (9CM1,     Absolute,                         WRAP_NONE, STZ)
-wOP16(9CM0,     Absolute,                         WRAP_NONE, STZ)
+wFAST8 (9CM1,     Absolute,                         WRAP_NONE, STZ)
+wFAST16(9CM0,     Absolute,                         WRAP_NONE, STZ)
 wOPM (9CSlow,   AbsoluteSlow,                     WRAP_NONE, STZ)
 
 wOP8 (9EM1X1,   AbsoluteIndexedXX1,               WRAP_NONE, STZ)
@@ -1358,47 +1382,47 @@ mOPM (0CSlow,   AbsoluteSlow,                     WRAP_BANK, TSB)
 /* Branch Instructions ***************************************************** */
 
 // BCC
-bOP(90E0,   Relative,     !CheckCarry(),    0, 0)
+bFAST(90E0,   Relative,     !CheckCarry(),    0, 0)
 bOP(90E1,   Relative,     !CheckCarry(),    0, 1)
 bOP(90Slow, RelativeSlow, !CheckCarry(),    0, CheckEmulation())
 
 // BCS
-bOP(B0E0,   Relative,      CheckCarry(),    0, 0)
+bFAST(B0E0,   Relative,      CheckCarry(),    0, 0)
 bOP(B0E1,   Relative,      CheckCarry(),    0, 1)
 bOP(B0Slow, RelativeSlow,  CheckCarry(),    0, CheckEmulation())
 
 // BEQ
-bOP(F0E0,   Relative,      CheckZero(),     2, 0)
+bFAST(F0E0,   Relative,      CheckZero(),     2, 0)
 bOP(F0E1,   Relative,      CheckZero(),     2, 1)
 bOP(F0Slow, RelativeSlow,  CheckZero(),     2, CheckEmulation())
 
 // BMI
-bOP(30E0,   Relative,      CheckNegative(), 1, 0)
+bFAST(30E0,   Relative,      CheckNegative(), 1, 0)
 bOP(30E1,   Relative,      CheckNegative(), 1, 1)
 bOP(30Slow, RelativeSlow,  CheckNegative(), 1, CheckEmulation())
 
 // BNE
-bOP(D0E0,   Relative,     !CheckZero(),     1, 0)
+bFAST(D0E0,   Relative,     !CheckZero(),     1, 0)
 bOP(D0E1,   Relative,     !CheckZero(),     1, 1)
 bOP(D0Slow, RelativeSlow, !CheckZero(),     1, CheckEmulation())
 
 // BPL
-bOP(10E0,   Relative,     !CheckNegative(), 1, 0)
+bFAST(10E0,   Relative,     !CheckNegative(), 1, 0)
 bOP(10E1,   Relative,     !CheckNegative(), 1, 1)
 bOP(10Slow, RelativeSlow, !CheckNegative(), 1, CheckEmulation())
 
 // BRA
-bOP(80E0,   Relative,     1,                X, 0)
+bFAST(80E0,   Relative,     1,                X, 0)
 bOP(80E1,   Relative,     1,                X, 1)
 bOP(80Slow, RelativeSlow, 1,                X, CheckEmulation())
 
 // BVC
-bOP(50E0,   Relative,     !CheckOverflow(), 0, 0)
+bFAST(50E0,   Relative,     !CheckOverflow(), 0, 0)
 bOP(50E1,   Relative,     !CheckOverflow(), 0, 1)
 bOP(50Slow, RelativeSlow, !CheckOverflow(), 0, CheckEmulation())
 
 // BVS
-bOP(70E0,   Relative,      CheckOverflow(), 0, 0)
+bFAST(70E0,   Relative,      CheckOverflow(), 0, 0)
 bOP(70E1,   Relative,      CheckOverflow(), 0, 1)
 bOP(70Slow, RelativeSlow,  CheckOverflow(), 0, CheckEmulation())
 

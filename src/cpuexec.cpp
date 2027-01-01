@@ -456,6 +456,7 @@ void S9xCheckIdleLoop (uint16 target, int jumpLength)
 	if (IdleBusy[Registers.PCw & (IDLE_BUSY - 1)] != CPU.PCBase + Registers.PCw)
 		IdleCheck(target, jumpLength);
 #endif
+	Registers.PCw = target;
 }
 
 uint32 S9xCatchUpEvents (uint32 value)
