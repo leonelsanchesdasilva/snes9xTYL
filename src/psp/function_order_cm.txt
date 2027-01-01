@@ -3,6 +3,7 @@ _ZL6Op05M1v
 _ZL6OpE5M1v
 _ZL6Op2BE0v
 _ZL12fx_interpretP8FxRegs_sm
+_ZL10fx_ramLoopP8FxRegs_sm.constprop.0
 _Z13pspDrawTile16mllmms
 _Z14pspDrawTileRowPKtS0_millmmssm
 _ZL6Op0AM0v

@@ -20,6 +20,7 @@ _ZL6OpE6M1v
 _Z14pspDrawTileRowPKtS0_millmmssm
 _ZL6Op10E0v
 _ZL12fx_interpretP8FxRegs_sm
+_ZL10fx_ramLoopP8FxRegs_sm.constprop.0
 _ZL3SBCh
 _Z17S9xGetWordSpecialm9s9xwrap_t
 _ZL12AbsoluteLong10AccessMode

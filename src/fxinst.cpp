@@ -300,12 +300,99 @@ static void __attribute__((noinline)) fx_textureLoop (struct FxRegs_s *G, uint32
 	G->avReg[15]++;
 }
 
+// The loops that Yoshi's Island copies and fills RAM with, from the address in
+// R13 to the delay slot of the loop instruction
+#define RAM_LOOP_MAX	7
+
+static const uint8	ramLoops[2][RAM_LOOP_MAX] =
+{
+	// ldw (r1), stw (r10), inc r1, inc r1, inc r10, loop, inc r10
+	{ 0x41, 0x3a, 0xd1, 0xd1, 0xda, 0x3c, 0xda },
+	// stw (r1), inc r1, loop, inc r1
+	{ 0x31, 0xd1, 0x3c, 0xd1 }
+};
+
+static const uint32	ramLoopSize[2] = { 7, 4 };
+
+// Called by the interpreter's caller after a loop instruction that jumped back.
+// Runs whole rounds, from the delay slot to the next time that it jumps back, for
+// as long as the interpreter would not leave in them.
+static void __attribute__((noinline)) fx_ramLoop (struct FxRegs_s *G, uint32 limit)
+{
+	const uint32	pc = USEX16(G->avReg[15]);
+	const int		loop = (G->vPipe == ramLoops[0][RAM_LOOP_MAX - 1]) ? 0 : 1;
+	const uint32	size = ramLoopSize[loop];
+	const uint32	offset = USEX16(pc - G->vCacheBaseReg);
+
+	// As in fx_findTextureLoop, the loop has to be in the GSU cache and in ROM
+	if (!G->bCacheActive || offset + size > 512 || pc + size > 0x10000 || (G->vPrgBankReg & 0x7c) == 0x70)
+		return;
+
+	const uint32	lines = (1U << (offset >> 4)) | (1U << ((offset + size - 1) >> 4));
+
+	if ((G->vCacheMask & lines) != lines || memcmp(G->pvPrgBank + pc, ramLoops[loop], size))
+		return;
+
+	// Every byte is fetched once, and words take two accesses
+	const uint32	cost = size * G->vCostCache + (loop ? 2 : 4) * G->vCostMem;
+	uint32			rounds = USEX16(G->avReg[12] - 1);
+
+	if (G->vCycles >= limit)
+		return;
+	if (rounds > (limit - G->vCycles - 1) / cost)
+		rounds = (limit - G->vCycles - 1) / cost;
+	if (!rounds)
+		return;
+
+	uint8 *const	ram = G->pvRamBank;
+	uint32			r1 = G->avReg[1];
+
+	G->vCycles += rounds * cost;
+	G->avReg[12] -= rounds;
+	G->vSign = G->vZero = G->avReg[12];
+
+	// The two bytes of a word are at adr and adr ^ 1
+	if (loop)
+	{
+		const uint32	v = G->avReg[0];
+		const uint32	word = (r1 & 1) ? USEX16(v) : ((v & 0xff) << 8) | USEX8(v >> 8);
+
+		// The delay slot comes first
+		for (r1++; rounds; rounds--, r1 += 2)
+			*(planes_t *) (ram + (r1 & 0xfffe)) = word;
+
+		r1--;
+		G->vLastRamAdr = r1 - 1;
+	}
+	else
+	{
+		const uint32	swap = (r1 ^ (G->avReg[10] + 1)) & 1;
+		uint32			r10 = G->avReg[10] + 1;
+		uint32			v;
+
+		do
+		{
+			v = *(const planes_t *) (ram + (r1 & 0xfffe));
+			*(planes_t *) (ram + (r10 & 0xfffe)) = swap ? (v << 8) | (v >> 8) : v;
+			r1 += 2;
+			r10 += 2;
+		} while (--rounds);
+
+		G->avReg[0] = (r1 & 1) ? USEX16(v << 8) | (v >> 8) : v;
+		G->avReg[10] = r10 - 1;
+		G->vLastRamAdr = r10 - 2;
+	}
+
+	G->avReg[1] = r1;
+}
+
 // Why the interpreter returned
 enum
 {
 	FX_DONE,			// no cycles left, or the GSU stopped
 	FX_NEW_SCREEN,		// the screen layout changed
-	FX_TEXTURE_LOOP		// fx_textureLoop has to run the current merge instruction
+	FX_TEXTURE_LOOP,	// fx_textureLoop has to run the current merge instruction
+	FX_RAM_LOOP			// fx_ramLoop may run some rounds of a loop
 };
 
 // Runs at least one instruction, then goes on until the cycle count reaches
@@ -587,11 +674,20 @@ op_stb:
 // 3c - loop - decrement loop counter, and branch on not zero
 op_loop:
 	sign = zero = --G->avReg[12];
+	CLEAR_PREFIXES;
 	if (USEX16(zero) != 0)
+	{
+		const uint32	length = pc - G->avReg[13];
+
 		pc = G->avReg[13];
+		if ((length == 3 && pipe == ramLoops[1][3]) || (length == 6 && pipe == ramLoops[0][6]))
+		{
+			reason = FX_RAM_LOOP;
+			goto leave;
+		}
+	}
 	else
 		pc++;
-	CLEAR_PREFIXES;
 	goto next;
 
 // 3d-3f - alt1, alt2, alt3 - select the meaning of the next instruction
@@ -1043,6 +1139,9 @@ static inline void fx_interpretMore (uint32 limit)
 	else
 	if (reason == FX_TEXTURE_LOOP)
 		fx_textureLoop(&GSU, limit);
+	else
+	if (reason == FX_RAM_LOOP)
+		fx_ramLoop(&GSU, limit);
 }
 
 uint32 fx_run (uint32 nInstructions)
