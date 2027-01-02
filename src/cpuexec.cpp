@@ -66,6 +66,7 @@ void S9xSkipToNextEvent (void)
 #define IDLE_MAX_POLLED		6		// bytes in work RAM
 
 enum { IDLE_REJECTED, IDLE_POLL, IDLE_DELAY };
+enum { IDLE_UNKNOWN, IDLE_LEFT, IDLE_KNOWN };
 
 struct SIdleLoop
 {
@@ -79,6 +80,7 @@ struct SIdleLoop
 	bool8		PollsGSU;
 	bool8		PollsSA1;			// memory shared with the SA-1
 	bool8		InROM;
+	uint8		Known;				// whether a round led from this state back to it, see IdleCheck
 	bool8		Indexed;			// the polled addresses depend on X or Y
 	uint8		DB;
 	uint16		P, A, X, Y, D;		// when the last round ended
@@ -128,6 +130,8 @@ static bool IdlePollSA1 (struct SIdleLoop *loop, uint32 address)
 
 	if (!(address & 0x400000) && offset == 0x2300)		// flags for the main CPU
 		return (IdleWatch(loop, Memory.FillRAM + 0x2209) && IdleWatch(loop, Memory.FillRAM + 0x2300));
+	if (!(address & 0x400000) && offset == 0x2301)		// for the SA-1, read together with them
+		return (IdleWatch(loop, Memory.FillRAM + 0x2200) && IdleWatch(loop, Memory.FillRAM + 0x2301));
 
 	if (p == (const uint8 *) CMemory::MAP_BWRAM)
 		p = Memory.BWRAM + ((address & 0x7fff) - 0x6000);
@@ -157,7 +161,7 @@ static bool IdlePoll (struct SIdleLoop *loop, uint32 address, bool word)
 		if (bank == 0x7e || bank == 0x7f)
 			p = Memory.RAM + (address & 0x1ffff);
 		else
-		if (Settings.SA1 && ((bank & 0x40) || offset == 0x2300 || (offset >> 12) == 3 || (offset >> 13) == 3))
+		if (Settings.SA1 && ((bank & 0x40) || (offset & ~1) == 0x2300 || (offset >> 12) == 3 || (offset >> 13) == 3))
 		{
 			if (!IdlePollSA1(loop, address))
 				return (false);
@@ -252,6 +256,7 @@ static uint8 IdleScan (struct SIdleLoop *loop, const uint8 *body)
 			case 0x09: case 0x29: use = load = A; length = M ? 2 : 3; poll = false; break;	// ORA AND #
 			case 0xe0: use = X; length = I ? 2 : 3; poll = false; break;				// CPX #
 			case 0xc0: use = Y; length = I ? 2 : 3; poll = false; break;				// CPY #
+			case 0x3a: case 0x1a: use = load = A; length = 1; poll = false; break;		// DEC INC A
 			case 0xea: length = 1; poll = false; break;									// NOP
 
 			case 0xc2: case 0xe2:														// REP SEP
@@ -509,14 +514,8 @@ static void IdleCheck (uint16 target, int jumpLength)
 		}
 		else
 		{
-			bool	same = loop->A == Registers.A.W && loop->X == Registers.X.W && loop->Y == Registers.Y.W && loop->Flags == flags;
-
-			for (int i = 0; i < loop->Polled; i++)
-				if (*loop->Address[i] != loop->Value[i])
-				{
-					loop->Value[i] = *loop->Address[i];
-					same = false;
-				}
+			const bool	same = loop->A == Registers.A.W && loop->X == Registers.X.W && loop->Y == Registers.Y.W && loop->Flags == flags &&
+							   IdleUnchanged(loop);
 
 			// The loop could have ended and been entered again since the last time.
 			// Its length is only known when two rounds took the same time.
@@ -526,9 +525,30 @@ static void IdleCheck (uint16 target, int jumpLength)
 				loop->Round = elapsed;
 			loop->LastRound = elapsed;
 
-			// The hardware registers may have changed since the loop read them
-			if (same && loop->Round && (elapsed == loop->Round || !loop->PollsHardware))
-				IdleSkip(loop, 0x7fffffff);
+			if (same)
+			{
+				// A byte can change after the loop has read it. So the same state as at
+				// the end of an earlier round is not enough: a round has to have started
+				// with it as well.
+				if (loop->Known || (loop->Round && elapsed == loop->Round))
+					loop->Known = IDLE_KNOWN;
+
+				// The hardware registers may have changed since the loop read them
+				if (loop->Known && loop->Round && (elapsed == loop->Round || !loop->PollsHardware))
+					IdleSkip(loop, 0x7fffffff);
+			}
+			else
+			if (loop->Known == IDLE_KNOWN)
+				loop->Known = IDLE_LEFT;	// The next waiting is often for the same change
+			else
+			{
+				loop->Known = IDLE_UNKNOWN;
+				for (int i = 0; i < loop->Polled; i++)
+					loop->Value[i] = *loop->Address[i];
+			}
+
+			if (loop->Known)
+				goto remember;
 		}
 	}
 	else
@@ -541,6 +561,7 @@ static void IdleCheck (uint16 target, int jumpLength)
 		loop->DB = Registers.DB;
 		loop->Round = 0;
 		loop->LastRound = 0;
+		loop->Known = IDLE_UNKNOWN;
 		loop->Kind = IdleScan(loop, body);
 		loop->End = end;
 		if (loop->Kind == IDLE_REJECTED)
@@ -558,6 +579,7 @@ static void IdleCheck (uint16 target, int jumpLength)
 	loop->X = Registers.X.W;
 	loop->Y = Registers.Y.W;
 	loop->Flags = flags;
+remember:
 	loop->Cycles = CPU.Cycles;
 	loop->V_Counter = CPU.V_Counter;
 	loop->Event = CPU.WhichEvent;

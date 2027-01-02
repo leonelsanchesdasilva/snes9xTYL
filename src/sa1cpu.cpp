@@ -650,16 +650,30 @@ static inline void SA1Step (void)
 	(*Opcodes[Op].S9xOpcode)();
 }
 
+// Runs at least one instruction, up to the given time or until one writes to a register.
+// Returns when the last one started.
+static int32 SA1Steps (int32 cycles) __attribute__((noinline));
+
+static int32 SA1Steps (int32 cycles)
+{
+	int32	at;
+
+	SA1Ahead.Stop = FALSE;
+	do
+	{
+		at = SA1.Cycles;
+		SA1Step();
+	}
+	while (SA1.Cycles < cycles && !SA1Ahead.Stop);
+
+	return (at);
+}
+
 static void SA1Execute (int32 cycles)
 {
 	// Only a write to a register can stop the SA-1
 	while (SA1.Cycles < cycles && !S9xSA1IsStopped())
-	{
-		SA1Ahead.Stop = FALSE;
-		do
-			SA1Step();
-		while (SA1.Cycles < cycles && !SA1Ahead.Stop);
-	}
+		SA1Steps(cycles);
 }
 
 // Runs the SA-1 up to the given time, while the main CPU does nothing but to read the
@@ -679,10 +693,20 @@ bool S9xSA1RunAhead (int32 cycles, const uint8 *const *watched, const uint8 *val
 	#define CPU SA1
 
 	int32		at = 0;
-	bool		stop = false;
+	bool		stop = false, memory = false;
+
+	for (int i = 0; i < count; i++)
+		memory |= (size_t) (watched[i] - (Memory.FillRAM + 0x2200)) >= 0x200;
 
 	SA1Ahead.Stop = FALSE;
 	SA1Ahead.Running = TRUE;
+
+	// Registers only change with a write to one
+	if (!memory && SA1.Cycles < cycles)
+	{
+		at = SA1Steps(cycles);
+		stop = SA1Ahead.Stop;
+	}
 
 	while (SA1.Cycles < cycles && !stop)
 	{
