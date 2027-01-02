@@ -2420,9 +2420,9 @@ void S9xProcessEvents( bool8 block ) {
 		os9x_softrendering++;
 		if (os9x_softrendering==5) os9x_softrendering=0;
 		//invalidate all cache
-		ZeroMemory (IPPU.TileCached [TILE_2BIT], MAX_2BIT_TILES<<1);
-  		ZeroMemory (IPPU.TileCached [TILE_4BIT], MAX_4BIT_TILES<<1);
-  		ZeroMemory (IPPU.TileCached [TILE_8BIT], MAX_8BIT_TILES<<1);
+		ZeroMemory (IPPU.TileCached [TILE_2BIT], MAX_2BIT_TILES);
+  		ZeroMemory (IPPU.TileCached [TILE_4BIT], MAX_4BIT_TILES);
+  		ZeroMemory (IPPU.TileCached [TILE_8BIT], MAX_8BIT_TILES);
   		tile_askforreset();
 
 		switch (os9x_softrendering) {
